@@ -1,0 +1,18 @@
+name: Desk
+options:
+  deploymentTarget:
+    macOS: "15.0"
+targets:
+  Desk:
+    type: application
+    platform: macOS
+    sources: [Desk]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hotreload.desk
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        SWIFT_VERSION: "6.0"
+        # As Xcode's macOS app template sets it. swapify turns it off for its own build.
+        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_IDENTITY: "-"
