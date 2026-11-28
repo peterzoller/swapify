@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SwapifyInfo {
-    public static let version = "0.1.4"
+    public static let version = "0.2.0"
 }
 
 /// What `swapify init` writes into a project.
