@@ -1,0 +1,192 @@
+#import "Agent.h"
+#if TARGET_OS_OSX
+
+// AppKit counterpart of Inspector.m: the accessibility tree, taps and snapshots of a
+// macOS app, read in its own process through NSAccessibility. Frames are in points from
+// the top-left corner of the window, title bar included, as in the snapshot.
+
+// AppKit answers in-process. SwiftUI does once each hosting view has accessibility on,
+// which every call checks, because a rebuilt view controller can bring a new hosting view.
+BOOL SWPEnableAccessibility(void) { return SWPSwiftUIEnableAccessibility(); }
+
+// The app's visible windows, front to back.
+static NSArray<NSWindow *> *visibleWindows(void) {
+    NSMutableArray *windows = [NSMutableArray array];
+    for (NSWindow *window in NSApp.orderedWindows)
+        if (window.visible && window.contentView && window.alphaValue > 0) [windows addObject:window];
+    return windows;
+}
+
+// Scroll, table and outline views give their children through the older attribute API.
+static NSArray *accessibilityChildren(id node) {
+    NSArray *children = [node respondsToSelector:@selector(accessibilityChildren)] ? [node accessibilityChildren] : nil;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (!children.count && [node respondsToSelector:@selector(accessibilityAttributeValue:)])
+        children = [node accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+#pragma clang diagnostic pop
+    return [children isKindOfClass:NSArray.class] ? children : @[];
+}
+
+static NSString *text(id value) {
+    if ([value isKindOfClass:NSString.class]) return value;
+    if ([value isKindOfClass:NSAttributedString.class]) return [value string];
+    if ([value isKindOfClass:NSNumber.class]) return [value stringValue];
+    return @"";
+}
+
+static NSString *label(id element) {
+    NSString *label = text([element accessibilityLabel]);
+    if (!label.length && [element respondsToSelector:@selector(accessibilityTitle)]) label = text([element accessibilityTitle]);
+    if (!label.length && [[element accessibilityRole] isEqualToString:NSAccessibilityStaticTextRole])
+        label = text([element accessibilityValue]);  // AppKit labels carry their text as the value
+    return label;
+}
+
+static NSDictionary *traitsByRole(void) {
+    static NSDictionary *traits;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        traits = @{
+            NSAccessibilityButtonRole : @"button", NSAccessibilityPopUpButtonRole : @"button",
+            NSAccessibilityMenuButtonRole : @"button", NSAccessibilityCheckBoxRole : @"button",
+            NSAccessibilityRadioButtonRole : @"button", NSAccessibilityLinkRole : @"link",
+            NSAccessibilityStaticTextRole : @"text", NSAccessibilityImageRole : @"image",
+            NSAccessibilityTextFieldRole : @"textField", NSAccessibilityTextAreaRole : @"textField",
+            NSAccessibilitySliderRole : @"adjustable", NSAccessibilityRowRole : @"row",
+            @"AXHeading" : @"header",
+        };
+    });
+    return traits;
+}
+
+// An element a person reads or uses: one with a role from traitsByRole and a frame.
+static BOOL isElement(id node) {
+    if (![node respondsToSelector:@selector(accessibilityRole)] || !traitsByRole()[[node accessibilityRole]]) return NO;
+    if ([node respondsToSelector:@selector(isAccessibilityHidden)] && [node isAccessibilityHidden]) return NO;
+    NSRect frame = [node accessibilityFrame];
+    return isfinite(frame.origin.x) && frame.size.width > 0 && frame.size.height > 0;
+}
+
+// A table reaches its cells through its rows and through its columns, so each node is
+// visited once.
+static void collectElements(id node, NSMutableArray *elements, NSHashTable *seen, int depth) {
+    if (depth > 80 || [seen containsObject:node]) return;
+    [seen addObject:node];
+    if ([node isKindOfClass:NSView.class] && ((NSView *)node).hiddenOrHasHiddenAncestor) return;
+    if (isElement(node)) [elements addObject:node];
+    for (id child in accessibilityChildren(node)) collectElements(child, elements, seen, depth + 1);
+}
+
+static NSArray *visibleElements(NSWindow *window) {
+    NSMutableArray *elements = [NSMutableArray array];
+    collectElements(window, elements, [NSHashTable weakObjectsHashTable], 0);
+    return elements;
+}
+
+// The view under an element's center. A table cell answers through a mock element,
+// which is not a view.
+static NSView *viewUnder(id element, NSWindow *window) {
+    if ([element isKindOfClass:NSView.class]) return element;
+    NSRect frame = [element accessibilityFrame];
+    NSPoint center = [window convertPointFromScreen:NSMakePoint(NSMidX(frame), NSMidY(frame))];
+    return [window.contentView hitTest:center];
+}
+
+static NSDictionary *describe(id element, NSWindow *window) {
+    NSMutableArray *names = [NSMutableArray arrayWithObject:traitsByRole()[[element accessibilityRole]]];
+    if ([element respondsToSelector:@selector(isAccessibilityEnabled)] && ![element isAccessibilityEnabled])
+        [names addObject:@"disabled"];
+    if ([element respondsToSelector:@selector(isAccessibilitySelected)] && [element isAccessibilitySelected])
+        [names addObject:@"selected"];
+    NSRect frame = [element accessibilityFrame], outer = window.frame;  // screen points, origin at the bottom left
+    double x = frame.origin.x - outer.origin.x, y = NSMaxY(outer) - NSMaxY(frame);
+    NSString *value = [element respondsToSelector:@selector(accessibilityValue)] ? text([element accessibilityValue]) : @"";
+    NSString *identifier = [element respondsToSelector:@selector(accessibilityIdentifier)]
+        ? ([element accessibilityIdentifier] ?: @"") : @"";
+    return @{
+        @"label" : label(element), @"value" : value, @"identifier" : identifier, @"traits" : names,
+        @"frame" : @[ @(round(x)), @(round(y)), @(round(frame.size.width)), @(round(frame.size.height)) ],
+    };
+}
+
+NSDictionary *SWPDescribeUI(void) {
+    NSWindow *window = visibleWindows().firstObject;
+    if (!window) return @{@"ok" : @YES, @"elements" : @[]};
+    NSMutableArray *list = [NSMutableArray array];
+    for (id element in visibleElements(window)) [list addObject:describe(element, window)];
+    // Tree order can lag behind the screen, so sort top to bottom, left to right.
+    [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSArray *fa = a[@"frame"], *fb = b[@"frame"];
+        NSComparisonResult byY = [fa[1] compare:fb[1]];
+        return byY != NSOrderedSame ? byY : [fa[0] compare:fb[0]];
+    }];
+    return @{@"ok" : @YES, @"elements" : list};
+}
+
+// Presses the element whose label or identifier equals `query`, else the first whose
+// label contains it. A view in a table row selects the row, as a click selects it.
+NSDictionary *SWPTap(NSString *query) {
+    NSWindow *window = visibleWindows().firstObject;
+    NSArray *elements = window ? visibleElements(window) : @[];
+    id target = nil;
+    for (id element in elements) {
+        NSString *identifier = [element respondsToSelector:@selector(accessibilityIdentifier)]
+            ? [element accessibilityIdentifier] : nil;
+        if ([label(element) isEqualToString:query] || [identifier isEqualToString:query]) {
+            target = element;
+            break;
+        }
+    }
+    if (!target)
+        for (id element in elements)
+            if ([label(element) containsString:query]) {
+                target = element;
+                break;
+            }
+    if (!target) return @{@"ok" : @NO, @"error" : @"no visible element with that label or identifier"};
+    BOOL done = NO;
+    // A view in a table or outline row selects its row, which posts the selection
+    // notification as a click does. Cells answer through mock accessibility elements, so
+    // the row is found through the views.
+    NSView *under = viewUnder(target, window);
+    for (NSView *view = under.superview; view && !done; view = view.superview)
+            if ([view isKindOfClass:NSTableView.class]) {
+                NSTableView *table = (NSTableView *)view;
+                NSInteger row = [table rowForView:under];
+                if (row >= 0) {
+                    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+                    done = YES;
+                }
+            }
+    // NSButton presses and still returns NO, so a press of an enabled element counts.
+    if (!done && [target respondsToSelector:@selector(accessibilityPerformPress)] &&
+        (![target respondsToSelector:@selector(isAccessibilityEnabled)] || [target isAccessibilityEnabled])) {
+        [target accessibilityPerformPress];
+        done = YES;
+    }
+    return @{@"ok" : @(done), @"element" : describe(target, window)};
+}
+
+// The app's frontmost visible window, rendered from its view tree at `scale`.
+NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
+    double start = SWPNowMs();
+    NSWindow *window = visibleWindows().firstObject;
+    if (!window) return @{@"ok" : @NO, @"error" : @"no visible window"};
+    NSView *view = window.contentView.superview ?: window.contentView;  // the frame view, with the title bar
+    NSRect bounds = view.bounds;
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)(bounds.size.width * scale)
+                      pixelsHigh:(NSInteger)(bounds.size.height * scale) bitsPerSample:8 samplesPerPixel:4
+                        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    bitmap.size = bounds.size;
+    [view displayIfNeeded];
+    [view cacheDisplayInRect:bounds toBitmapImageRep:bitmap];
+    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    NSArray *size = @[ @(bitmap.pixelsWide), @(bitmap.pixelsHigh) ];
+    if (!path) return @{@"ok" : @YES, @"png" : [png base64EncodedStringWithOptions:0], @"ms" : @(SWPNowMs() - start), @"size" : size};
+    if (![png writeToFile:path atomically:YES]) return @{@"ok" : @NO, @"error" : @"cannot write the PNG file"};
+    return @{@"ok" : @YES, @"path" : path, @"ms" : @(SWPNowMs() - start), @"size" : size};
+}
+
+#endif

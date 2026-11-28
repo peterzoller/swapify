@@ -1,8 +1,18 @@
-// SwapifyAgent: the in-app half of swapify. It is inserted into a Debug
-// simulator app with DYLD_INSERT_LIBRARIES and serves the wire protocol in
-// docs/protocol.md. Everything here is internal: the dylib is built with
-// -fvisibility=hidden, and internal functions use the SWP prefix.
+// SwapifyAgent: the in-app half of swapify. It is inserted into a Debug app, in the
+// iOS simulator, on an iPhone or on macOS, with DYLD_INSERT_LIBRARIES and serves the
+// wire protocol in docs/protocol.md. Everything here is internal: the dylib is built
+// with -fvisibility=hidden, and internal functions use the SWP prefix.
+#import <TargetConditionals.h>
+#if TARGET_OS_OSX
+#import <AppKit/AppKit.h>
+#else
 #import <UIKit/UIKit.h>
+#endif
+
+// The app runs on the Mac: in the iOS simulator, or as a macOS app. It can read the Mac's
+// files, listen on 127.0.0.1, and write code pages. Otherwise it runs on an iPhone, which
+// the comments call "device".
+#define SWP_ON_MAC (TARGET_OS_SIMULATOR || TARGET_OS_OSX)
 
 #define SWP_PROTOCOL_VERSION 1
 #define SWP_LOG(...) fprintf(stderr, "[swapify] " __VA_ARGS__)
@@ -57,13 +67,17 @@ int SWPPatcherGeneration(void);
 BOOL SWPSwiftUILoaded(void);
 BOOL SWPSwiftUIRefreshAvailable(void);
 NSDictionary *SWPSwiftUIRefresh(void);
+#if TARGET_OS_OSX
+BOOL SWPSwiftUIEnableAccessibility(void);
+#endif
 
-// UIKitRefresh.m: builds again the views of view controllers that the last patch
-// touched. Main thread only.
-void SWPUIKitSetPatchedClasses(NSSet<NSString *> *names);
-NSDictionary *SWPUIKitRefresh(void);
+// UIKitRefresh.m, and AppKitRefresh.m on macOS: builds again the views of view
+// controllers that the last patch touched. Main thread only.
+void SWPSetPatchedClasses(NSSet<NSString *> *names);
+NSDictionary *SWPRefreshViewControllers(void);
 
-// Inspector.m: accessibility tree, taps and snapshots. Main thread only.
+// Inspector.m, and AppKitInspector.m on macOS: accessibility tree, taps and snapshots.
+// Main thread only.
 BOOL SWPEnableAccessibility(void);
 NSDictionary *SWPDescribeUI(void);
 NSDictionary *SWPTap(NSString *label);

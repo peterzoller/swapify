@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds SwapifyAgent.dylib for the arm64 iOS simulator (Apple silicon), and
-# SwapifyAgent-iphoneos.dylib for arm64 iOS devices. A simulator slice and a
-# device slice are both arm64, so they are two files, not one universal binary.
+# Builds SwapifyAgent.dylib for the arm64 iOS simulator (Apple silicon),
+# SwapifyAgent-iphoneos.dylib for arm64 iOS devices, and SwapifyAgent-macos.dylib for
+# macOS apps. All three are arm64, so they are three files, not one universal binary.
 # The device agent is signed at launch with the identity that signed the app.
 # Usage: scripts/build-agent.sh [output directory, default .build/agent]
 set -eu
@@ -15,11 +15,12 @@ build() {
     xcrun --sdk "$1" clang \
         -target "$2" -isysroot "$sdk" \
         -dynamiclib -fobjc-arc -fvisibility=hidden -O2 -Wall -Werror \
-        -framework UIKit \
+        -framework "$4" \
         -install_name @rpath/SwapifyAgent.dylib \
         "$root"/Agent/*.m -o "$3"
     echo "$3"
 }
 
-build iphonesimulator arm64-apple-ios17.0-simulator "$output/SwapifyAgent.dylib"
-build iphoneos arm64-apple-ios17.0 "$output/SwapifyAgent-iphoneos.dylib"
+build iphonesimulator arm64-apple-ios17.0-simulator "$output/SwapifyAgent.dylib" UIKit
+build iphoneos arm64-apple-ios17.0 "$output/SwapifyAgent-iphoneos.dylib" UIKit
+build macosx arm64-apple-macos14.0 "$output/SwapifyAgent-macos.dylib" AppKit

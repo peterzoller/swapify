@@ -1,4 +1,5 @@
 #import "Agent.h"
+#if !TARGET_OS_OSX
 #include <dlfcn.h>
 
 // UI inspection through the public accessibility API. SwiftUI hosting views
@@ -222,3 +223,5 @@ NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
     if (![png writeToFile:path atomically:YES]) return @{@"ok" : @NO, @"error" : @"cannot write the PNG file"};
     return @{@"ok" : @YES, @"path" : path, @"ms" : @(SWPNowMs() - start), @"size" : size};
 }
+
+#endif

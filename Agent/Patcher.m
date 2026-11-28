@@ -148,7 +148,7 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
             [objcNames addObject:runtimeName(owner)];
         }
     }
-#if TARGET_OS_SIMULATOR
+#if SWP_ON_MAC
     // device: skipped on a device. A device patch is bound to the app's types by dyld (see
     // docs/research/spikes/04-device-bind) and defines none of them, so there is nothing to jump,
     // copy or compare, and code pages cannot be written there. The layout guard must move to the
@@ -318,7 +318,7 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
 
     int current = generation;
     dispatch_async(dispatch_get_main_queue(), ^{
-        SWPUIKitSetPatchedClasses(classes);
+        SWPSetPatchedClasses(classes);
         // SwapifyDidReload is ours; INJECTION_BUNDLE_NOTIFICATION keeps
         // Inject's @ObserveInjection working.
         [NSNotificationCenter.defaultCenter postNotificationName:@"SwapifyDidReload"

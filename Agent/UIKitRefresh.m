@@ -1,4 +1,5 @@
 #import "Agent.h"
+#if !TARGET_OS_OSX
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -23,7 +24,7 @@
 
 static NSSet<NSString *> *patched;  // class_getName of each class the last patch touched
 
-void SWPUIKitSetPatchedClasses(NSSet<NSString *> *names) { patched = names; }
+void SWPSetPatchedClasses(NSSet<NSString *> *names) { patched = names; }
 
 static BOOL touched(Class c) {
     for (; c; c = class_getSuperclass(c))
@@ -134,7 +135,7 @@ static BOOL rebuild(UIViewController *vc) {
     return YES;
 }
 
-NSDictionary *SWPUIKitRefresh(void) {
+NSDictionary *SWPRefreshViewControllers(void) {
     double start = SWPNowMs();
     __block int rebuilt = 0, unloaded = 0, deferred = 0, injected = 0, redrawn = 0, reloaded = 0;
     if (patched.count == 0) return @{@"ok" : @YES, @"rebuilt" : @0, @"ms" : @(SWPNowMs() - start)};
@@ -196,3 +197,5 @@ NSDictionary *SWPUIKitRefresh(void) {
     return @{@"ok" : @YES, @"rebuilt" : @(rebuilt), @"unloaded" : @(unloaded), @"deferred" : @(deferred), @"injected" : @(injected),
              @"redrawn" : @(redrawn), @"reloadedData" : @(reloaded), @"ms" : @(SWPNowMs() - start)};
 }
+
+#endif

@@ -59,7 +59,7 @@ static NSDictionary *handle(NSString *line) {
             @"ok" : @YES, @"protocol" : @SWP_PROTOCOL_VERSION, @"generation" : @(SWPPatcherGeneration()),
             @"bundleID" : NSBundle.mainBundle.bundleIdentifier ?: @"",
             @"swiftUIRefresh" : @((BOOL)(!SWPSwiftUILoaded() || SWPSwiftUIRefreshAvailable())),
-            @"device" : @((BOOL)!TARGET_OS_SIMULATOR), @"traced" : @(traced()),  // device: no debugger check
+            @"device" : @((BOOL)!SWP_ON_MAC), @"traced" : @(traced()),  // device: no debugger check
         };
     if ([line hasPrefix:@"load "]) return SWPPatcherLoad([line substringFromIndex:5], nil);
     if ([line hasPrefix:@"load-side "]) {  // load-side <$s…Mn,…> <path>: the path may contain spaces
@@ -72,9 +72,9 @@ static NSDictionary *handle(NSString *line) {
     if ([line isEqualToString:@"refresh"])
         return onMain(^{
             NSMutableDictionary *reply = [SWPSwiftUIRefresh() mutableCopy];
-            NSDictionary *uikit = SWPUIKitRefresh();
-            reply[@"uikit"] = uikit;
-            reply[@"ms"] = @([reply[@"ms"] doubleValue] + [uikit[@"ms"] doubleValue]);
+            NSDictionary *controllers = SWPRefreshViewControllers();
+            reply[TARGET_OS_OSX ? @"appkit" : @"uikit"] = controllers;
+            reply[@"ms"] = @([reply[@"ms"] doubleValue] + [controllers[@"ms"] doubleValue]);
             return reply;
         });
     // device: with no path the PNG comes back in the reply, because the app cannot write Mac paths.
@@ -93,7 +93,7 @@ static NSDictionary *handle(NSString *line) {
     return @{@"ok" : @NO, @"error" : [@"unknown command: " stringByAppendingString:line]};
 }
 
-#if !TARGET_OS_SIMULATOR
+#if !SWP_ON_MAC
 // device: SWAPIFY_TOKEN from the launch. Without it a device agent does not listen.
 static char *token;
 
@@ -135,7 +135,7 @@ static BOOL authorize(int client) {
 #endif
 
 static void serve(int client) {
-#if !TARGET_OS_SIMULATOR
+#if !SWP_ON_MAC
     if (!authorize(client)) {
         close(client);
         return;
@@ -161,7 +161,7 @@ static void *listenLoop(void *unused) {
     const char *portValue = getenv("SWAPIFY_PORT");
     int port = portValue ? atoi(portValue) : 0;
     int yes = 1;
-#if TARGET_OS_SIMULATOR
+#if SWP_ON_MAC
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(port)};
@@ -199,7 +199,7 @@ __attribute__((constructor)) static void start(void) {
     pthread_t thread;
     pthread_create(&thread, NULL, listenLoop, NULL);
     pthread_detach(thread);
-#if !TARGET_OS_SIMULATOR
+#if !SWP_ON_MAC
     // device: keep the screen on while the swapify-launched app runs. A dark screen
     // suspends the app, so reloads would fail after the Auto-Lock delay. Locking the
     // phone by hand still works.
