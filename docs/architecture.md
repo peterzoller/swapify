@@ -1,6 +1,6 @@
 # Architecture
 
-swapify makes Swift edits live in a running iOS Simulator app. This document describes each step and the Swift ABI structures it touches. Symbol names, offsets, and measurements are from Xcode 27.2, Swift 6.4, and the iOS 27.2 simulator on Apple silicon.
+swapify makes Swift edits live in a running iOS Simulator app, and the same steps work on an iPhone (section 10) and in a macOS app (section 14). This document describes each step and the Swift ABI structures it touches. Symbol names, offsets, and measurements are from Xcode 27.2, Swift 6.4, and the iOS 27.2 simulator on Apple silicon.
 
 ```text
  host (swapify CLI / MCP server)                         simulator app process
@@ -223,3 +223,20 @@ UIKit calls a view controller's `viewDidLoad`, a data source's `tableView(_:cell
 The view controller object stays, so its properties, its place in the navigation stack and the app's data are kept. Navigation, tab, split and page controllers are not rebuilt, because they own their children's views. Views of patched classes then get `setNeedsLayout` and `setNeedsDisplay`, and table and collection views whose data source or delegate is patched get `reloadData`.
 
 A reload of Examples/Notes, a UIKit app built in code, rebuilds the list in 2 to 7 ms. scripts/e2e-uikit.py checks an override, a data source method, a custom view, a pushed screen that stays pushed, a new action, and a compile error.
+
+## 14. macOS
+
+`swapify run --mac` runs the simulator's route against a macOS app. A macOS process may write a private copy of a code page as a simulator process may, so new code keeps old types through the same jumps and copies (section 5), and the layout guard and side fields run in the app as in the simulator. docs/research/spikes/07-macos has the measurements.
+
+**Build and launch.** The build uses `-destination platform=macOS,arch=arm64` and the reload settings, plus `ENABLE_APP_SANDBOX=NO` and `ENABLE_HARDENED_RUNTIME=NO`. Xcode's macOS app template turns the sandbox on, and a sandboxed app cannot listen on `127.0.0.1`. A team-signed build with the hardened runtime makes dyld ignore `DYLD_INSERT_LIBRARIES` without a message. Both are build settings, so the project does not change; an ad hoc build never gets the hardened runtime. The CLI quits the copy that the last launch started, then opens the app through LaunchServices with `open -n --env DYLD_INSERT_LIBRARIES=… --env SWAPIFY_PORT=…`, which keeps both variables. Patches link against `lib/swift/macosx`.
+
+**The agent.** `SwapifyAgent-macos.dylib` is the same agent built against AppKit. `SWP_ON_MAC` is true in the simulator and on macOS, where the app can read the Mac's files, listen on `127.0.0.1` and write code pages.
+
+- The SwiftUI redraw walks each window's view tree for `NSHostingView`s, and gets each one's graph through `NSHostingView.viewGraph` (`$s7SwiftUI13NSHostingViewC9viewGraphAA0dF0Cvg`). The `GraphHost` functions are those of section 7.
+- `@objc` methods are replaced and added as on iOS (section 13).
+- The AppKit refresh (Agent/AppKitRefresh.m) rebuilds the touched `NSViewController`s as section 13 rebuilds UIKit ones. `NSViewController.view` accepts nil, and `loadViewIfNeeded` then runs `loadView` and `viewDidLoad` with the new code. A window's content view controller gets its new view through `NSWindow.contentView`. A pane of an `NSSplitViewController` is an arranged subview that only the split view controller manages, so its split view item is removed and inserted again at its index, and the dividers go back to where they were. Split, tab and page view controllers themselves are not rebuilt. Table, outline and collection views whose data source or delegate is patched reload their data.
+- The inspector (Agent/AppKitInspector.m) reads the front window's accessibility tree in the app's own process. Scroll and table views give their children through the older `accessibilityAttributeValue:` API, and a table reaches each cell through its rows and its columns, so each node is visited once. SwiftUI builds a hosting view's elements only once an accessibility client asks, so `ui` and `tap` first set `NSHostingView.accessibilityEnabled` on every hosting view that does not have it. Frames are in points from the window's top-left corner, title bar included. `tap` selects the table row under the element, as a click does, and presses anything else with `accessibilityPerformPress`. The snapshot renders the window's frame view at 1x with `cacheDisplayInRect:toBitmapImageRep:`.
+
+**The Gatekeeper scan.** macOS scans every library once before its first load: `syspolicyd` logs `GK Xprotect results` and `AppleSystemPolicy` allows it. A patch is a new file every time, so `dlopen` takes about 250 ms on the Mac, against 3 to 14 ms in the simulator, whose processes are not scanned. A file that was loaded once loads in 0.2 ms. On Examples/Desk, a reload of one file takes 0.8 to 0.9 s.
+
+scripts/e2e-mac.py checks Examples/Desk, an AppKit list and a SwiftUI detail in a split view: a `viewDidLoad` edit, a table data source edit, a custom view, a SwiftUI edit with `@State` kept, a new stored property of the `@Observable` store, a new action, and a compile error.

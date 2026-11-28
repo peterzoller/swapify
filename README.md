@@ -1,12 +1,12 @@
 <h1 align="center">swapify</h1>
 
-<h3 align="center">Hot reload for coding agents on iOS.</h3>
+<h3 align="center">Hot reload for coding agents on iOS and macOS.</h3>
 
 <p align="center">
   <img src=".github/assets/hero.png" width="100%" alt="The opening frame of the swapify launch video: a dimmed Claude Code window on a colorful desktop, under the title iOS hot reload for agents. Works on simulators and real devices." />
 </p>
 
-swapify is an open-source command-line tool for iOS projects. When a coding agent edits a Swift file, swapify compiles that file and loads it into the app that is already running, in the iOS Simulator or on an iPhone. The app keeps its screen, its navigation stack and its `@State`. The agent gets a screenshot and the visible text back, so it can check each change before it makes the next one.
+swapify is an open-source command-line tool for iOS and macOS projects. When a coding agent edits a Swift file, swapify compiles that file and loads it into the app that is already running, in the iOS Simulator, on an iPhone, or on the Mac. The app keeps its screen, its navigation stack and its `@State`. The agent gets a screenshot and the visible text back, so it can check each change before it makes the next one.
 
 It works with Claude Code, Codex, Cursor and any other MCP client
 ## Install
@@ -23,6 +23,7 @@ Requirements:
 - An Apple silicon Mac
 - Xcode 26 or later
 - An iOS 26 or later simulator, or an iPhone with iOS 26 or later (tested with Xcode 27.2 and iOS 27.2)
+- For a macOS app: macOS 14 or later (tested with macOS 27.2)
 
 ## Run it in a project
 
@@ -31,6 +32,8 @@ cd MyApp          # the folder with your .xcodeproj or .xcworkspace
 swapify init      # writes swapify.json, the Claude Code hook and skill, and .mcp.json
 swapify run       # builds a Debug app with reload support and launches it in the simulator
 ```
+
+For a macOS app, `swapify run --mac` builds it and opens it on this Mac.
 
 Your Xcode project does not change. `swapify run` passes the settings it needs on the `xcodebuild` command line and keeps its own DerivedData in `.swapify/`.
 
@@ -66,17 +69,19 @@ swapify: TodayView.swift live in 698 ms
 
 A save that does not change the text does nothing. Ctrl-C stops the watch.
 
-## Simulator or iPhone
+## Simulator, iPhone or Mac
 
-|  | Simulator | iPhone |
-|---|---|---|
-| Start | `swapify run` | `swapify run --device` |
-| Which one | the last run's simulator if it is booted, then a booted one, then the newest iPhone; `--udid` picks one | the connected iPhone; `--udid <name or UDID>` picks one of several |
-| Needs | an iOS 26 or later simulator | iOS 26 or later, paired with the Mac by cable or Wi-Fi, Developer Mode on, a signing team in the project |
-| Connection | `127.0.0.1` | the CoreDevice tunnel, encrypted; the agent in the app accepts only the token of the current launch |
-| A reload of a view file | about 0.5 s | about 1.3 s over Wi-Fi, including the screenshot coming back |
+|  | Simulator | iPhone | Mac |
+|---|---|---|---|
+| Start | `swapify run` | `swapify run --device` | `swapify run --mac` |
+| Which one | the last run's simulator if it is booted, then a booted one, then the newest iPhone; `--udid` picks one | the connected iPhone; `--udid <name or UDID>` picks one of several | this Mac; the app opens and takes focus |
+| Needs | an iOS 26 or later simulator | iOS 26 or later, paired with the Mac by cable or Wi-Fi, Developer Mode on, a signing team in the project | a macOS app target |
+| Connection | `127.0.0.1` | the CoreDevice tunnel, encrypted; the agent in the app accepts only the token of the current launch | `127.0.0.1` |
+| A reload of a view file | about 0.5 s | about 1.3 s over Wi-Fi, including the screenshot coming back | about 0.8 s |
 
 On an iPhone, the app runs without a debugger. The screen stays on while the swapify-launched app runs, and locking the phone by hand still works. The phone must be unlocked for a reload.
+
+On the Mac, swapify's Debug build turns off the App Sandbox and the hardened runtime, on the `xcodebuild` command line: a sandboxed app cannot listen for swapify, and the hardened runtime keeps the agent out. The project does not change. macOS scans each new library once before it first loads, so a reload on the Mac costs about 250 ms more than in the simulator.
 
 After either `run`, the other commands work the same way:
 
@@ -96,14 +101,14 @@ swapify doctor             # checks the Mac, Xcode, the project, the build, the 
 |---|---|
 | Bodies of functions, methods, initializers, computed properties | Live |
 | SwiftUI view structure and modifiers | Live, `@State` kept |
-| UIKit: `viewDidLoad` and other overrides, data source and delegate methods, actions, custom views | Live. The view controllers on screen build their views again in place, and keep their properties and their place in the navigation stack |
-| A new `@objc` method, such as a new action, in the simulator | Live |
+| UIKit and AppKit: `viewDidLoad` and other overrides, data source and delegate methods, actions, custom views | Live. The view controllers on screen build their views again in place, and keep their properties and their place in the navigation stack |
+| A new `@objc` method, such as a new action, in the simulator or on the Mac | Live |
 | New functions, new types, `private` helpers | Live |
 | A new Swift file in a folder with app files, or below one | Live |
 | Stored properties of a type created since the last build | Live |
 | Files in Swift packages that the app builds | Live |
 | The initial value of a `static let` or a global constant, changed | Keeps the old value: the app computes it once, with the code it was built with, the first time it is read. A computed property (`static var x: T { … }`) is live |
-| A stored property with an initial value, added to a class the app was built with (final or not, `@Observable` too), in the simulator | Live. Existing objects keep their layout, and the property lives beside each object until the next build |
+| A stored property with an initial value, added to a class the app was built with (final or not, `@Observable` too), in the simulator or on the Mac | Live. Existing objects keep their layout, and the property lives beside each object until the next build |
 | A method added to or removed from a non-final class, in the simulator | Live. Code that the patch does not compile keeps calling a removed method's old body |
 | Any other change to the stored properties of a type the app was built with: a struct's or an enum's, one removed, renamed or retyped, a `@Published` one, or any on an iPhone | Rebuild |
 | A method added to or removed from a non-final class on an iPhone | Rebuild |
@@ -118,7 +123,7 @@ swapify uses no private Apple services. It is one compiler flag, one `dlopen`, a
 2. **Compile the changed files.** swapify compiles each Swift file changed since the build, in parallel, with the exact `swift-frontend` command Xcode used for it. A new file borrows the command of a file next to it. The objects are linked into a small dylib.
 3. **Check the layout.** New code runs on objects the app already made, so their layout must not change. swapify compares each type the app was built with against the new code: stored properties and their types, and the vtable of each class. If one differs, nothing is loaded, and the agent is told why.
 4. **Load and repoint.** An agent inside the app `dlopen`s the patch and copies each new chain root into the old one. Direct calls, vtables and protocol witnesses all go through that pointer, so every caller runs the new body. Each type keeps one identity, so existing objects, statics and `@State` stay valid. In the simulator, the patch's type accessors jump to the app's originals. On an iPhone, where a process cannot write code, the patch is built so that dyld binds it to the app's types when it loads.
-5. **Redraw.** SwiftUI does not know that a `body` changed. For each hosting view, swapify invalidates the AttributeGraph and flushes a transaction, as Xcode Previews does, without the phase bump that resets `@State`. UIKit calls `@objc` methods through the Objective-C runtime, so swapify also points those methods at the patch's thunks. Then each view controller on screen that the edit touches loads its view again through its own `loadView` and `viewDidLoad`, in the same place.
+5. **Redraw.** SwiftUI does not know that a `body` changed. For each hosting view, swapify invalidates the AttributeGraph and flushes a transaction, as Xcode Previews does, without the phase bump that resets `@State`. UIKit and AppKit call `@objc` methods through the Objective-C runtime, so swapify also points those methods at the patch's thunks. Then each view controller on screen that the edit touches loads its view again through its own `loadView` and `viewDidLoad`, in the same place.
 6. **Report.** The agent in the app renders the windows at 1x and reads the accessibility tree. The screenshot and the visible text go back to the coding agent.
 
 A warm reload of a SwiftUI view file in the simulator takes about 512 ms: 230 ms to compile, 210 ms to link, 14 ms to load and check, 5 ms to redraw, and 53 ms for the screenshot and text. A reload costs what compiling the changed files costs, so a file that is slow to type-check reloads slowly.
@@ -127,8 +132,9 @@ A warm reload of a SwiftUI view file in the simulator takes about 512 ms: 230 ms
 
 - Apple silicon Macs and Debug builds only.
 - The SwiftUI redraw calls functions by their mangled names. If a future iOS renames them, reloads still apply and views redraw on their next state change. `swapify doctor` reports it.
-- A UIKit screen keeps what was set up outside its view controller's `loadView`, `viewDidLoad` and `viewWillAppear`, for example in `init` or by the code that presented it. Such a view controller can implement `@objc func injected()` to set it up again after a reload.
+- A UIKit or AppKit screen keeps what was set up outside its view controller's `loadView`, `viewDidLoad` and `viewWillAppear`, for example in `init` or by the code that presented it. Such a view controller can implement `@objc func injected()` to set it up again after a reload.
 - The app must be in the foreground, because iOS suspends background apps.
+- A macOS app runs without the App Sandbox under swapify, so it reads and writes files outside its container: it does not see the data it saved in its container before.
 
 ## Remove
 
@@ -145,6 +151,7 @@ swift build                          # the CLI; the agent inside the app is buil
 make test                            # unit tests
 make e2e                             # the whole pipeline against Examples/Showcase (SwiftUI) and Examples/Notes (UIKit) in a simulator
 python3 -I scripts/e2e.py --device   # Showcase on the connected iPhone (it needs a signing team); e2e-uikit.py takes --device too
+python3 -I scripts/e2e-mac.py        # Examples/Desk, AppKit and SwiftUI, on this Mac; its window opens and takes focus
 scripts/release.sh 0.1.0             # tags and publishes a release; see the script's header
 ```
 

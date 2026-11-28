@@ -83,7 +83,7 @@ refresh
 {"ok":true,"hosts":6,"ms":4.3,"uikit":{"ok":true,"rebuilt":1,"unloaded":0,"deferred":0,"injected":0,"redrawn":1,"reloadedData":1,"ms":6.6}}
 ```
 
-Runs on the main thread. Invalidates the view graph of every `_UIHostingView`, then refreshes UIKit for the classes the last patch touched (Agent/UIKitRefresh.m):
+Runs on the main thread. Invalidates the view graph of every hosting view (`_UIHostingView`, or `NSHostingView` on macOS), then refreshes UIKit for the classes the last patch touched (Agent/UIKitRefresh.m). A macOS agent replies with `appkit` instead of `uikit` (Agent/AppKitRefresh.m), with the same fields except `deferred`:
 
 | Field | Meaning |
 |---|---|
@@ -128,4 +128,4 @@ tap Write the agent
 {"ok":true,"element":{"label":"Write the agent","value":"","identifier":"","traits":["button"],"frame":[16,208,370,52]}}
 ```
 
-Activates the element whose label or identifier equals the argument, or else the first whose label contains it. A table or collection view cell is selected through its view, as a tap selects it. A control that does not activate for accessibility, such as a navigation bar's back button, gets its tap action.
+Activates the element whose label or identifier equals the argument, or else the first whose label contains it. A table or collection view cell is selected through its view, as a tap selects it. A control that does not activate for accessibility, such as a navigation bar's back button, gets its tap action. On macOS, a view in a table row selects the row, and other elements are pressed with `accessibilityPerformPress`. Frames are in points from the top-left corner of the app's front window, title bar included.
