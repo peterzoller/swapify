@@ -29,6 +29,14 @@ public struct Session: Codable, Sendable {
 
     public init() {}
 
+    /// The app was built for macOS: its products directory is `Debug`, with no platform suffix.
+    public var builtForMac: Bool { appPath?.contains("/Build/Products/Debug/") == true }
+
+    /// The command that builds and launches the app where it runs now.
+    public var runCommand: String {
+        deviceName != nil ? "swapify run --device" : builtForMac ? "swapify run --mac" : "swapify run"
+    }
+
     /// A random 128-bit token, as 32 hex digits.
     public static func newToken() -> String {
         var bytes = [UInt8](repeating: 0, count: 16)

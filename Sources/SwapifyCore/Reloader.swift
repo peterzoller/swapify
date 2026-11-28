@@ -17,6 +17,7 @@ public struct Reloader: Sendable {
         var session = workspace.loadSession()
         let paths = files.map { URL(fileURLWithPath: $0, relativeTo: workspace.root).standardizedFileURL.path }
         var report = ReloadReport(status: .failed, files: paths)
+        if session.builtForMac { report.rebuildCommand = session.runCommand }
         // A run that built for one platform and failed to launch leaves the app of
         // the other platform in the session. Its build commands do not fit that app.
         let builtForDevice = session.appPath?.contains("-iphoneos/") == true
@@ -164,7 +165,7 @@ public struct Reloader: Sendable {
     func patchSources(_ paths: [String], session: Session, directory: URL) throws -> [PatchSource] {
         try session.filesToCompile(for: paths).enumerated().map { index, file in
             guard let (command, inputs) = session.patchCommand(for: file) else {
-                throw SwapifyError("\(file) has no compile command. Run `swapify run\(session.deviceName == nil ? "" : " --device")`.")
+                throw SwapifyError("\(file) has no compile command. Run `\(session.runCommand)`.")
             }
             let list = directory.appendingPathComponent("\(index).SwiftFileList")
             return PatchSource(file: file, command: try FrontendCommand.adding(inputs, to: command, list: list),

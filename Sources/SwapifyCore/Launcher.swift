@@ -36,8 +36,8 @@ public struct Launcher: Sendable {
         self.workspace = workspace
     }
 
-    /// Builds for the simulator, or for `device`.
-    public func build(device: Device? = nil) throws -> BuildReport {
+    /// Builds for the simulator, for `device`, or with `mac` for macOS.
+    public func build(device: Device? = nil, mac: Bool = false) throws -> BuildReport {
         let start = ContinuousClock.now
         let configuration = try workspace.loadConfiguration()
         var session = workspace.loadSession()
@@ -45,7 +45,8 @@ public struct Launcher: Sendable {
 
         let project = workspace.root.appendingPathComponent(configuration.project)
         let result = try Xcode.build(project: project, scheme: configuration.scheme,
-                                     derivedData: workspace.derivedData, log: workspace.buildLog, device: device?.udid)
+                                     derivedData: workspace.derivedData, log: workspace.buildLog, device: device?.udid,
+                                     mac: mac)
         let log = (try? String(contentsOf: workspace.buildLog, encoding: .utf8)) ?? ""
         guard result.succeeded else {
             if device != nil, let problem = Xcode.signingProblem(inBuildLog: log) { throw SwapifyError(problem) }
@@ -60,7 +61,7 @@ public struct Launcher: Sendable {
             throw SwapifyError("The build was up to date, so no compile commands were captured. "
                                + "Delete \(workspace.derivedData.path) and build again.")
         }
-        let app = try Xcode.builtApp(derivedData: workspace.derivedData, device: device != nil)
+        let app = try Xcode.builtApp(derivedData: workspace.derivedData, device: device != nil, mac: mac)
         try BuiltFiles(workspace: workspace).save(Array(session.commands.keys))
         if device != nil { try DevicePatches(workspace: workspace).prepare(app: app.path) }
         session.appPath = app.path.path
@@ -74,11 +75,14 @@ public struct Launcher: Sendable {
     /// first screen. Without a device it uses the simulator of the last launch if it
     /// is still booted, then any booted simulator, and otherwise boots one.
     /// With `device`, it installs and launches the device build on that device instead.
-    public func launch(udid: String? = nil, deviceSet: String? = nil, device: Device? = nil) throws -> LaunchReport {
+    public func launch(udid: String? = nil, deviceSet: String? = nil, device: Device? = nil,
+                       mac: Bool = false) throws -> LaunchReport {
         if let device { return try launch(on: device) }
+        if mac { return try launchOnMac() }
         var session = workspace.loadSession()
-        guard let appPath = session.appPath, let bundleID = session.bundleID else {
-            throw SwapifyError("Nothing is built yet. Run `swapify run`.")
+        guard let appPath = session.appPath, let bundleID = session.bundleID, !session.builtForMac else {
+            throw SwapifyError(session.builtForMac ? "The last build is for macOS. Run `swapify run` to build for the simulator."
+                               : "Nothing is built yet. Run `swapify run`.")
         }
         // The last run was on a device: stop its console, and forget the device.
         Self.stopConsole(session.consolePID)
@@ -190,6 +194,64 @@ public struct Launcher: Sendable {
             report.warmup = try Reloader(workspace: workspace).reload(files: [file], snapshot: false, markChanged: false)
         }
         return report
+    }
+
+    /// Launches the macOS build with the agent, through LaunchServices as Finder does, after
+    /// quitting the copy that the last launch started.
+    private func launchOnMac() throws -> LaunchReport {
+        var session = workspace.loadSession()
+        guard let appPath = session.appPath, let bundleID = session.bundleID, session.builtForMac else {
+            throw SwapifyError("Nothing is built for macOS yet. Run `swapify run --mac`.")
+        }
+        Self.stopConsole(session.consolePID)
+        session.deviceName = nil
+        session.host = nil
+        session.token = nil
+        session.signingIdentity = nil
+        session.consolePID = nil
+        session.udid = nil
+        session.deviceSet = nil
+        let executable = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/MacOS").path + "/"
+        try Self.quitMacApp(executable: executable)
+        let agentDylib = try Resources.agent(mac: true)
+        session.port = try Agent.freePort()
+        session.generation = 0
+        try workspace.save(session)
+        try? FileManager.default.removeItem(at: workspace.consoleLog)
+        let console = workspace.consoleLog.path
+        let open = try Shell.run(["/usr/bin/open", "-n", "--env", "DYLD_INSERT_LIBRARIES=\(agentDylib.path)",
+                                  "--env", "SWAPIFY_PORT=\(session.port)", "--stdout", console, "--stderr", console, appPath])
+        guard open.succeeded else { throw SwapifyError("Launching \(appPath) failed:\n\(open.output)") }
+
+        let agent = Agent(port: session.port)
+        let deadline = ContinuousClock.now + .seconds(20)
+        while true {
+            if let ping = try? agent.ping(), ping.bundleID == bundleID,
+               let ui = try? agent.send("ui", as: AgentUI.self), !(ui.elements ?? []).isEmpty {
+                guard (ping.protocol ?? 0) == agentProtocolVersion else {
+                    throw SwapifyError("The agent speaks protocol \(ping.protocol ?? 0), this CLI \(agentProtocolVersion). Reinstall swapify.")
+                }
+                break
+            }
+            guard ContinuousClock.now < deadline else {
+                throw SwapifyError("The app showed no window within 20 s, or the agent did not start. See \(console)")
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        var report = LaunchReport(udid: "macOS", bundleID: bundleID, port: session.port, console: console)
+        if let file = session.commands.keys.sorted().first(where: { FileManager.default.fileExists(atPath: $0) }) {
+            report.warmup = try Reloader(workspace: workspace).reload(files: [file], snapshot: false, markChanged: false)
+        }
+        return report
+    }
+
+    /// Quits this user's running copies of the app whose executables are in `executable`.
+    static func quitMacApp(executable: String) throws {
+        let found = try Shell.run(["/usr/bin/pgrep", "-U", String(getuid()), "-f", executable])
+        let pids = found.output.split(separator: "\n").compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+        for pid in pids { kill(pid, SIGTERM) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while pids.contains(where: { kill($0, 0) == 0 }), ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.1) }
     }
 
     public static func developerModeOff(_ device: Device) -> String {

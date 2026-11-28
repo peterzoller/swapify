@@ -86,6 +86,9 @@ extension Swapify {
         @Flag(help: "Run on the connected iPhone instead of the simulator. No debugger is attached.")
         var device = false
 
+        @Flag(help: "Build and run the macOS app instead of the iOS one.")
+        var mac = false
+
         @Option(help: ArgumentHelp(
             "Simulator UDID. Default: the last run's simulator if it is booted, then a booted one, then the newest iPhone.",
             discussion: "With --device: the iPhone's name or UDID, when several are connected."))
@@ -108,10 +111,10 @@ extension Swapify {
             var build: BuildReport?
             if !noBuild {
                 Terminal.progress("Building \(configuration.scheme) (Debug, reloadable\(target.map { ", for \($0.name)" } ?? ""))…")
-                build = try launcher.build(device: target)
+                build = try launcher.build(device: target, mac: mac)
             }
             Terminal.progress(target.map { "Installing and launching on \($0.name)…" } ?? "Launching…")
-            let launch = try launcher.launch(udid: device ? nil : udid, deviceSet: deviceSet, device: target)
+            let launch = try launcher.launch(udid: device ? nil : udid, deviceSet: deviceSet, device: target, mac: mac)
             if output.json {
                 struct RunReport: Encodable { var build: BuildReport?; var launch: LaunchReport }
                 return try Terminal.json(RunReport(build: build, launch: launch))
@@ -122,7 +125,7 @@ extension Swapify {
                 BuildReport.notInTargetMessages(build.notInTarget).forEach { print("  " + Terminal.yellow($0)) }
             }
             let place = launch.device.map { "on \($0)" + (launch.traced == false ? ", no debugger" : "") }
-                ?? "simulator \(launch.udid)"
+                ?? (mac ? "on this Mac" : "simulator \(launch.udid)")
             print("\(Terminal.green("✓ running")) \(Terminal.bold(launch.bundleID))"
                   + Terminal.dim("  \(place) · agent port \(launch.port)"))
             if let warmup = launch.warmup {
@@ -219,14 +222,14 @@ extension Swapify {
     struct Screenshot: ParsableCommand {
         static let configuration = CommandConfiguration(abstract: "Save a screenshot and print its path.")
 
-        @Flag(help: "Capture the whole screen of the simulator or iPhone, including the status bar and system alerts.")
+        @Flag(help: "Capture the whole screen of the simulator or iPhone, including the status bar and system alerts. A macOS app's capture is its window either way.")
         var full = false
 
         func run() throws {
             let workspace = try currentWorkspace()
             let session = workspace.loadSession()
             let name = "screenshot-\(Int(Date().timeIntervalSince1970))"
-            if full {
+            if full, !session.builtForMac {
                 guard let udid = session.udid else { throw ValidationError("No simulator yet. Run `swapify run`.") }
                 try FileManager.default.createDirectory(at: workspace.screens, withIntermediateDirectories: true)
                 let url = workspace.screens.appendingPathComponent(name + ".png")

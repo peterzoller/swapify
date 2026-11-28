@@ -107,6 +107,11 @@ import Testing
         #expect(FrontendCommand.link(command, objects: [], output: "/x").contains("-L/tc/usr/lib/swift/iphonesimulator"))
     }
 
+    @Test func linksMacPatchesWithTheMacLibraries() {
+        let mac = command.map { $0 == "arm64-apple-ios27.0-simulator" ? "arm64-apple-macos15.0" : $0 }
+        #expect(FrontendCommand.link(mac, objects: ["/tmp/C.o"], output: "/tmp/patch.dylib").contains("-L/tc/usr/lib/swift/macosx"))
+    }
+
     @Test func linksWithTheToolchainNextToTheFrontend() {
         let link = FrontendCommand.link(command, objects: ["/tmp/C.o"], output: "/tmp/patch.dylib")
         #expect(link.first == "/tc/usr/bin/clang")
@@ -114,6 +119,26 @@ import Testing
         #expect(link.contains("dynamic_lookup"))
         #expect(link.contains("-L/sdk/usr/lib/swift"))
         #expect(Array(link[1...2]) == ["-target", "arm64-apple-ios27.0-simulator"])
+    }
+}
+
+@Suite struct MacBuildTests {
+    /// A sandboxed app cannot listen for the CLI, and the hardened runtime makes dyld
+    /// ignore DYLD_INSERT_LIBRARIES (docs/research/spikes/07-macos).
+    @Test func turnsOffTheSandboxAndTheHardenedRuntime() {
+        #expect(Xcode.macReloadSettings.contains("ENABLE_APP_SANDBOX=NO"))
+        #expect(Xcode.macReloadSettings.contains("ENABLE_HARDENED_RUNTIME=NO"))
+        #expect(Xcode.reloadSettings.allSatisfy(Xcode.macReloadSettings.contains))
+    }
+
+    @Test func namesTheRunCommandOfThePlatform() {
+        var session = Session()
+        session.appPath = "/p/.swapify/DerivedData/Build/Products/Debug/Desk.app"
+        #expect(session.builtForMac && session.runCommand == "swapify run --mac")
+        session.appPath = "/p/.swapify/DerivedData/Build/Products/Debug-iphonesimulator/Showcase.app"
+        #expect(!session.builtForMac && session.runCommand == "swapify run")
+        session.deviceName = "iPhone"
+        #expect(session.runCommand == "swapify run --device")
     }
 }
 

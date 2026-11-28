@@ -12,9 +12,9 @@ public enum Resources {
             .deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    /// The simulator agent, or with `device` the arm64 iOS one.
-    public static func agent(device: Bool = false) throws -> URL {
-        let name = device ? "SwapifyAgent-iphoneos.dylib" : "SwapifyAgent.dylib"
+    /// The simulator agent, with `device` the arm64 iOS one, or with `mac` the macOS one.
+    public static func agent(device: Bool = false, mac: Bool = false) throws -> URL {
+        let name = mac ? "SwapifyAgent-macos.dylib" : device ? "SwapifyAgent-iphoneos.dylib" : "SwapifyAgent.dylib"
         let installed = prefix.appendingPathComponent("lib/swapify/" + name)
         if FileManager.default.fileExists(atPath: installed.path) { return installed }
 

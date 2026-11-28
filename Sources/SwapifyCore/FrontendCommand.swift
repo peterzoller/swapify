@@ -113,7 +113,8 @@ public enum FrontendCommand {
         // command[0] is <toolchain>/usr/bin/swift-frontend.
         let usr = URL(fileURLWithPath: command[0]).deletingLastPathComponent().deletingLastPathComponent()
         let sdk = value("-sdk")
-        let platform = value("-target").hasSuffix("-simulator") ? "iphonesimulator" : "iphoneos"
+        let target = value("-target")
+        let platform = target.contains("-macos") ? "macosx" : target.hasSuffix("-simulator") ? "iphonesimulator" : "iphoneos"
         return [usr.appendingPathComponent("bin/clang").path, "-target", value("-target"),
                 "-isysroot", sdk, "-dynamiclib"] + objects
             + ["-o", output, "-undefined", "dynamic_lookup", "-Wl,-w",

@@ -25,7 +25,7 @@ public struct Doctor: Sendable {
         checks.append(configuration(workspace))
         let session = workspace.loadSession()
         checks.append(build(session))
-        checks.append(session.deviceName == nil ? simulator(session) : device(session))
+        if !session.builtForMac { checks.append(session.deviceName == nil ? simulator(session) : device(session)) }
         checks.append(agent(workspace))
         return checks
     }
@@ -51,7 +51,8 @@ public struct Doctor: Sendable {
         do {
             let url = try Resources.agent()
             _ = try Resources.agent(device: true)
-            return Check(name: "Agent", status: .ok, detail: url.deletingLastPathComponent().path + " (simulator and device)")
+            _ = try Resources.agent(mac: true)
+            return Check(name: "Agent", status: .ok, detail: url.deletingLastPathComponent().path + " (simulator, device and macOS)")
         } catch {
             return Check(name: "Agent", status: .failure, detail: "\(error)")
         }

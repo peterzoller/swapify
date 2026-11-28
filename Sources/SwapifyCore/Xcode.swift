@@ -21,6 +21,12 @@ public enum Xcode {
         $0.hasPrefix("OTHER_SWIFT_FLAGS=") ? $0 + " -Xfrontend -enable-private-imports" : $0
     }
 
+    /// A macOS build also turns off the App Sandbox, which Xcode's macOS app template turns
+    /// on: a sandboxed app cannot listen for the CLI or read patches from `.swapify/`. The
+    /// hardened runtime would make dyld ignore DYLD_INSERT_LIBRARIES. Both apply to this
+    /// Debug build only.
+    public static let macReloadSettings = reloadSettings + ["ENABLE_APP_SANDBOX=NO", "ENABLE_HARDENED_RUNTIME=NO"]
+
     /// Xcode projects and workspaces directly in `directory`, workspaces first.
     public static func projects(in directory: URL) -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
@@ -40,15 +46,16 @@ public enum Xcode {
         return container?["schemes"] as? [String] ?? []
     }
 
-    /// Builds for the simulator, or for the device with that UDID with the project's
-    /// own signing. Like Xcode, a device build may update provisioning profiles and
-    /// register the device with the team.
+    /// Builds for the simulator, for macOS, or for the device with that UDID with the
+    /// project's own signing. Like Xcode, a device build may update provisioning profiles
+    /// and register the device with the team.
     public static func build(project: URL, scheme: String, derivedData: URL, log: URL,
-                             device: String? = nil) throws -> ProcessResult {
+                             device: String? = nil, mac: Bool = false) throws -> ProcessResult {
         let flag = project.pathExtension == "xcworkspace" ? "-workspace" : "-project"
         let destination = device.map { ["-destination", "id=\($0)", "-allowProvisioningUpdates",
                                          "-allowProvisioningDeviceRegistration"] + deviceReloadSettings }
-            ?? ["-destination", "generic/platform=iOS Simulator"] + reloadSettings
+            ?? (mac ? ["-destination", "platform=macOS,arch=arm64"] + macReloadSettings
+                    : ["-destination", "generic/platform=iOS Simulator"] + reloadSettings)
         return try Shell.run(
             ["xcodebuild", flag, project.path, "-scheme", scheme, "-configuration", "Debug",
              "-derivedDataPath", derivedData.path] + destination + ["build"],
@@ -80,10 +87,11 @@ public enum Xcode {
         log.split(separator: "\n").filter { $0.contains("error:") }.prefix(30).map(String.init)
     }
 
-    /// The most recently built app in the simulator products directory, or the device one.
-    public static func builtApp(derivedData: URL, device: Bool = false) throws -> (path: URL, bundleID: String) {
-        let products = derivedData.appendingPathComponent(device ? "Build/Products/Debug-iphoneos"
-                                                                 : "Build/Products/Debug-iphonesimulator")
+    /// The most recently built app in the simulator products directory, or the device or macOS one.
+    public static func builtApp(derivedData: URL, device: Bool = false, mac: Bool = false) throws -> (path: URL, bundleID: String) {
+        let products = derivedData.appendingPathComponent(mac ? "Build/Products/Debug"
+                                                          : device ? "Build/Products/Debug-iphoneos"
+                                                          : "Build/Products/Debug-iphonesimulator")
         let apps = ((try? FileManager.default.contentsOfDirectory(
             at: products, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.pathExtension == "app" }
@@ -94,7 +102,7 @@ public enum Xcode {
         }
         guard let app = newest else { throw SwapifyError("The build produced no .app in \(products.path)") }
         let plist = try PropertyListSerialization.propertyList(
-            from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil) as? [String: Any]
+            from: Data(contentsOf: app.appendingPathComponent(mac ? "Contents/Info.plist" : "Info.plist")), format: nil) as? [String: Any]
         guard let bundleID = plist?["CFBundleIdentifier"] as? String else {
             throw SwapifyError("\(app.lastPathComponent) has no CFBundleIdentifier")
         }

@@ -98,7 +98,7 @@ public final class MCPServer {
              required: ["label"]),
         tool("screenshot", "Capture the app. Set full to capture the whole screen, including system alerts.",
              properties: ["full": ["type": "boolean", "description": "Capture the whole simulator or iPhone screen."]]),
-        tool("run", "Build the app with reload support and launch it where it ran last: the simulator, or the iPhone that `swapify run --device` used. Use it first, and when reload asks for a rebuild."),
+        tool("run", "Build the app with reload support and launch it where it ran last: the simulator, the iPhone that `swapify run --device` used, or this Mac after `swapify run --mac`. Use it first, and when reload asks for a rebuild."),
         tool("status", "Check Xcode, the project, the build, the simulator or iPhone, and the running app."),
     ] }
 
@@ -135,7 +135,7 @@ public final class MCPServer {
                                          + visible.joined(separator: " | "))]]
             case "screenshot":
                 let path: String
-                if arguments["full"] as? Bool == true {
+                if arguments["full"] as? Bool == true, !workspace.loadSession().builtForMac {
                     let session = workspace.loadSession()
                     guard let udid = session.udid else { return failure("No simulator yet. Call `run`.") }
                     let url = workspace.screens.appendingPathComponent("screen-\(Int(Date().timeIntervalSince1970)).png")
@@ -154,8 +154,9 @@ public final class MCPServer {
                 let launcher = Launcher(workspace: workspace)
                 let session = workspace.loadSession()
                 let device = try agent.device.map { try Device.choose(Device.connected(), query: $0.udid) }
-                let build = try launcher.build(device: device)
-                let launch = try launcher.launch(udid: session.udid, deviceSet: session.deviceSet, device: device)
+                let mac = session.builtForMac
+                let build = try launcher.build(device: device, mac: mac)
+                let launch = try launcher.launch(udid: session.udid, deviceSet: session.deviceSet, device: device, mac: mac)
                 let warmup = launch.warmup.map { $0.status == .live ? "Warm-up reload passed." : $0.summary } ?? ""
                 let notInTarget = BuildReport.notInTargetMessages(build.notInTarget).map { " " + $0 }.joined()
                 return ["content": [text("Built \(URL(fileURLWithPath: build.app).lastPathComponent) in \(build.ms) ms "
