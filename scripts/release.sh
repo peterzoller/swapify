@@ -6,7 +6,7 @@
 #                                        GitHub release, and points the Homebrew formula at the tag
 #
 # Before running it:
-# - SwapifyInfo.version in Sources/SwapifyCore/Setup.swift is the new version.
+# - SwapifyInfo.version in Sources/SwapifyCore/Version.swift is the new version.
 # - CHANGELOG.md has a "## <version> (unreleased)" section. It becomes the release notes.
 # - main is checked out, clean, and the same as origin/main.
 # Needs swift, make, curl, shasum, and gh signed in to an account that can push to the repository.
@@ -32,7 +32,7 @@ git fetch -q origin
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git ls-remote --exit-code --tags origin "$tag" >/dev/null 2>&1; then
   fail "$tag already exists"
 fi
-grep -q "static let version = \"$version\"" Sources/SwapifyCore/Setup.swift || fail "SwapifyInfo.version is not $version"
+grep -q "static let version = \"$version\"" Sources/SwapifyCore/Version.swift || fail "SwapifyInfo.version is not $version"
 grep -q "^## $version (unreleased)\$" CHANGELOG.md || fail "CHANGELOG.md has no \"## $version (unreleased)\" section"
 
 # 2. The release notes: the changelog section, without its heading.

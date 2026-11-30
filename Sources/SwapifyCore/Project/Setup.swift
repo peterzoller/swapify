@@ -1,9 +1,5 @@
 import Foundation
 
-public enum SwapifyInfo {
-    public static let version = "0.2.0"
-}
-
 /// What `swapify init` writes into a project.
 public struct Setup: Sendable {
     public struct Change: Codable, Sendable, Equatable {
