@@ -2,7 +2,9 @@ import Foundation
 import Testing
 @testable import SwapifyCore
 
-@Suite struct WorkspaceTests {
+/// One test at a time: a program that one test starts has the lock file of another test
+/// open until its `exec`, and that other test would see its lock still held.
+@Suite(.serialized) struct WorkspaceTests {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("swapify-\(UUID().uuidString)")
 
     func workspace() throws -> Workspace {
@@ -58,6 +60,23 @@ import Testing
         #expect(throws: SwapifyError.self) { try workspace.locked(timeout: 0.2) {} }
         flock(other, LOCK_UN)
         try workspace.locked(timeout: 0.2) {}
+    }
+
+    /// The console of a device app is a process that outlives `swapify run`. If it
+    /// inherits the lock, no other command can work on the project while the app runs.
+    @Test func aDetachedProcessDoesNotKeepTheLock() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("swapify-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = Workspace(root: root)
+        var child: pid_t = 0
+        try workspace.locked {
+            child = try Shell.spawnDetached(["sleep", "30"], log: root.appendingPathComponent("log"))
+        }
+        defer {
+            kill(child, SIGKILL)
+            waitpid(child, nil, 0)
+        }
+        try workspace.locked(timeout: 0.5) {}
     }
 
     @Test func aNewFileThatFailsByItselfIsForgotten() {

@@ -48,13 +48,14 @@ public enum Shell {
     }
 
     /// Starts a program found on PATH in a session of its own, so it outlives this
-    /// process and its terminal, with its output in `log`. Returns its process ID.
+    /// process and its terminal, with its output in `log`. It gets no other open file of
+    /// this process. Returns its process ID.
     public static func spawnDetached(_ arguments: [String], environment: [String: String] = [:],
                                      log: URL) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }

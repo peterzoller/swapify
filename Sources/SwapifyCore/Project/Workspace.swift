@@ -47,7 +47,8 @@ public struct Workspace: Sendable {
         let path = stateDirectory.appendingPathComponent("lock").path
         guard Self.held.withLock({ $0.insert(path).inserted }) else { return try body() }
         defer { Self.held.withLock { _ = $0.remove(path) } }
-        let fd = open(path, O_CREAT | O_RDWR, 0o600)
+        // Closed in every program this process starts: a child that kept it would keep the lock.
+        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw SwapifyError("Cannot open \(path): \(String(cString: strerror(errno)))") }
         defer { close(fd) }  // which releases the lock
         let deadline = timeout.map { Date().addingTimeInterval($0) }
