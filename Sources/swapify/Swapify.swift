@@ -175,8 +175,20 @@ extension Swapify {
             Terminal.progress("Watching \(watcher.files.count) Swift files. Ctrl-C stops.")
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            let written = { (try? FileManager.default.attributesOfItem(atPath: workspace.sessionFile.path))?[.modificationDate] as? Date }
+            var sessionWritten = written()
             while true {
-                let files = watcher.nextChanges()
+                let (files, deleted) = watcher.next()
+                // A `swapify run` since the last look can have compiled files in other folders.
+                if written() != sessionWritten {
+                    sessionWritten = written()
+                    let session = workspace.loadSession()
+                    watcher.watch(Array(session.commands.keys) + Array(session.borrowed.keys))
+                }
+                for file in deleted {
+                    Terminal.progress("\(URL(fileURLWithPath: file).lastPathComponent) was deleted. The app keeps its code until the next `\(workspace.loadSession().runCommand)`.")
+                }
+                guard !files.isEmpty else { continue }
                 var report: ReloadReport
                 do {
                     report = try Reloader(workspace: workspace).reload(files: files)

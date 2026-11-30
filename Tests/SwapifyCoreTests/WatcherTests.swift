@@ -82,4 +82,38 @@ import Testing
         write("App/B.swift", "b3")
         #expect(watcher.nextChanges(poll: 0.05, settle: 0.3) == [b])
     }
+
+    /// A save is reported by the file system: the watch does not wait for its next scan.
+    @Test func aSaveWakesTheWatch() {
+        defer { remove() }
+        let view = write("App/View.swift", "a")
+        var watcher = Watcher(files: [view], root: root)
+        _ = watcher.next(poll: 0.3)  // starts the events
+        let thread = Thread { [self] in
+            Thread.sleep(forTimeInterval: 0.3)
+            write("App/View.swift", "b")
+        }
+        thread.start()
+        let start = Date()
+        #expect(watcher.nextChanges(poll: 30, settle: 0.05) == [view])
+        #expect(Date().timeIntervalSince(start) < 10)
+    }
+
+    @Test func reportsADeletedFileAndTheFilesOfANewFolder() throws {
+        defer { remove() }
+        let view = write("App/View.swift", "a"), row = write("App/Row.swift", "r")
+        var watcher = Watcher(files: [view, row], root: root)
+        try FileManager.default.removeItem(atPath: row)
+        let batch = watcher.next(poll: 0.05, settle: 0.05)
+        #expect(batch.changed.isEmpty && batch.deleted == [row])
+        #expect(watcher.files == [view])
+
+        // A build compiled a file in a folder that the session did not have before.
+        let model = write("Models/Model.swift", "m")
+        watcher.watch([view, model])
+        #expect(watcher.folders == [root + "/App", root + "/Models"])
+        #expect(watcher.changes().isEmpty)  // seen, not changed
+        write("Models/Model.swift", "m2")
+        #expect(watcher.changes() == [model])
+    }
 }
