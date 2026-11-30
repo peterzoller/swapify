@@ -143,6 +143,18 @@ static const char *thunkAt(uintptr_t address, const SWPImage *patch) {
     return found ? found->name : NULL;
 }
 
+// The classes that the dyld image `index` defines: its __objc_classlist section.
+// objc_copyClassNamesForImage gives their names too, but first looks the image up among
+// every loaded image, which takes about 50 ms in a simulator app: most of a patch's time.
+static void *const *definedClasses(uint32_t index, size_t *count) {
+    unsigned long size = 0;
+    const struct mach_header_64 *header = (const void *)_dyld_get_image_header(index);
+    uint8_t *section = getsectiondata(header, "__DATA", "__objc_classlist", &size);
+    if (!section) section = getsectiondata(header, "__DATA_CONST", "__objc_classlist", &size);
+    *count = section ? size / sizeof(void *) : 0;
+    return (void *const *)section;
+}
+
 // device: a class that a patch defines, which the app does not have.
 __unused static BOOL definedByPatch(Class class, const SWPImage *patch) {
     Dl_info info;
@@ -202,6 +214,8 @@ static NSDictionary *apply(const SWPImage *patch, uint32_t index, const uintptr_
                            NSSet<NSString *> *sideTypes, NSMutableSet<NSString *> *classes) {
     int accessors = 0, witnessTables = 0, sharedMetadata = 0, objcAdded = 0;
     NSMutableDictionary<NSString *, id> *known = [NSMutableDictionary dictionary];
+    size_t classCount = 0;
+    void *const *list = definedClasses(index, &classCount);
     // Classes with @objc members, which have Objective-C thunks `$s…To`: NSObject
     // subclasses, such as every UIKit class. Only their method lists are read. A pure Swift
     // class has none, and reading its metadata before it is initialized is not safe.
@@ -257,12 +271,7 @@ static NSDictionary *apply(const SWPImage *patch, uint32_t index, const uintptr_
     // rebuild. Reading a class's methods realizes it, and realizing a class whose layout
     // depends on an Objective-C superclass sets its field offsets, so this runs before the
     // app's field offsets are copied into the patch.
-    unsigned long listSize = 0;
-    const struct mach_header_64 *header = (const void *)_dyld_get_image_header(index);
-    uint8_t *section = getsectiondata(header, "__DATA", "__objc_classlist", &listSize);
-    if (!section) section = getsectiondata(header, "__DATA_CONST", "__objc_classlist", &listSize);
-    void *const *list = (void *const *)section;
-    for (size_t k = 0; list && k < listSize / sizeof(void *); k++) {
+    for (size_t k = 0; k < classCount; k++) {
         Class mine = (__bridge Class)list[k];
         if (![objcNames containsObject:@(class_getName(mine))]) continue;
         Class app = objc_getClass(class_getName(mine));
@@ -325,10 +334,7 @@ static NSDictionary *apply(const SWPImage *patch, uint32_t index, const uintptr_
     int replaced = 0, added = 0;
     // The classes this patch touches, for the UIKit refresh: those it defines, and those
     // whose methods it replaces (an extension in another file, or a bound device patch).
-    unsigned int classCount = 0;
-    const char **classNames = objc_copyClassNamesForImage(_dyld_get_image_name(index), &classCount);
-    for (unsigned int i = 0; i < classCount; i++) [classes addObject:@(classNames[i])];
-    free(classNames);
+    for (size_t k = 0; k < classCount; k++) [classes addObject:@(class_getName((__bridge Class)list[k]))];
     for (size_t i = 0; i < patch->roots.count; i++) {
         SWPSymbol *root = &patch->roots.symbols[i];
         if (!original(offsetof(SWPImage, roots), root->name)) {
