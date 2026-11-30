@@ -11,7 +11,7 @@ extension Swapify {
 
         func run() throws {
             let workspace = try currentWorkspace()
-            let elements = try Agent(workspace: workspace).elements()
+            let elements = try AppControl(workspace: workspace).elements()
             if output.json { return try Terminal.json(elements) }
             elements.forEach { print(MCPServer.describe($0)) }
         }

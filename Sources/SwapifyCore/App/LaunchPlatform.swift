@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where to build for and launch.
-public enum RunTarget: Sendable {
+public enum RunTarget: Sendable, Equatable {
     /// The simulator with this UDID. Without one: the simulator of the last launch if it
     /// is still booted, then any booted simulator, and otherwise a new one. `deviceSet` is
     /// a simctl device set, for simulators outside Simulator.app.

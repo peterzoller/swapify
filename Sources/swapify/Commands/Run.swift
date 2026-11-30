@@ -28,19 +28,19 @@ extension Swapify {
 
         func run() throws {
             let workspace = try currentWorkspace()
-            let launcher = Launcher(workspace: workspace)
+            let control = AppControl(workspace: workspace)
             let configuration = try workspace.loadConfiguration()
-            let phone = device ? try Device.choose(Device.connected(), query: udid) : nil
-            if let phone, !phone.developerMode { throw ValidationError(Launcher.developerModeOff(phone)) }
-            let target: RunTarget = phone.map { .device($0) } ?? (mac ? .mac : .simulator(udid: udid, deviceSet: deviceSet))
+            let target = try control.target(device ? .device : mac ? .mac : .simulator, udid: udid, deviceSet: deviceSet)
+            var phone: Device?
+            if case .device(let chosen) = target { phone = chosen }
             var build: BuildReport?
             let launch: LaunchReport
             if noBuild {
                 Terminal.progress(phone.map { "Installing and launching on \($0.name)…" } ?? "Launching…")
-                launch = try launcher.launch(on: target)
+                launch = try control.launch(on: target)
             } else {
                 Terminal.progress("Building \(configuration.scheme) (Debug, reloadable\(phone.map { ", for \($0.name)" } ?? "")), then launching…")
-                (build, launch) = try launcher.run(on: target)
+                (build, launch) = try control.run(on: target)
             }
             if output.json {
                 struct RunReport: Encodable { var build: BuildReport?; var launch: LaunchReport }

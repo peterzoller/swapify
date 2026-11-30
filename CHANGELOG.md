@@ -17,6 +17,7 @@
 - The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
 - A reload compiles the files it is given, and the files changed earlier only when the patch needs them. Before, every reload compiled every file changed since the build, so one large file, edited once, slowed every later reload until the next build (#28).
 - Loading a patch takes about 5 ms in the simulator, down from about 55 ms. One call to the Objective-C runtime for the names of the patch's classes took 50 ms of every reload; the agent now reads the patch's class list itself (#28).
+- `swapify run --device` with Developer Mode off, and `swapify screenshot --full` before the first run, end with exit code 1. They were reported as usage errors, with exit code 64 and the usage text.
 - `.swapify/session.json` has a new shape: the last build and the last launch are two records, and each launch replaces its record whole. A session of an earlier version reads as none. Run `swapify run` once after the update, which the new agent protocol needs in any case.
 - `swapify watch` scans when the file system reports a save, not four times a second. It follows the folders of a later `swapify run`, and says when a file was deleted (#28, #29).
 - `.swapify/patches` keeps the eight newest patches, and a launch empties it. It grew without limit: one run of the end-to-end tests left 560 MB there (#28).
@@ -24,6 +25,7 @@
 
 ### Fixed
 
+- The MCP `run` tool named the simulator of the last launch, so the run failed when that simulator was shut down since. It now takes that simulator if it is still booted, and another one if not, as `swapify run` does. It also checks Developer Mode on the iPhone before the build, not after it.
 - In the simulator and on macOS, reloaded code got its own copy of a static or global with a constant initial value, such as `static var count = 0`: it read 0 again, and what it wrote was lost to the rest of the app. The accessor of such a variable is 12 bytes, and the agent left every accessor under 16 bytes alone, without a word (#24). It now redirects them too, and rejects a patch that it cannot bind to the app.
 - `@objc` methods did not reload, and the screen did not refresh, for a view controller or view that is nested in another type, has an Objective-C name of its own (`@objc(Name)`), or has a name that repeats a word of the module's name. The agent built each class's Objective-C name from the first two parts of its Swift name (#24). It now asks the Swift runtime for the class.
 - On macOS, edits to a framework embedded in the app did nothing: the agent read the images in `Contents/MacOS` only (#20). A framework that an app loads after launch is now read too.

@@ -14,7 +14,7 @@ extension Swapify {
             let workspace = try currentWorkspace()
             let tapped: UIElement?
             do {
-                tapped = try Agent(workspace: workspace).tap(label)
+                tapped = try AppControl(workspace: workspace).tap(label)
             } catch let refused as TapRefused {
                 throw ValidationError(refused.description)
             }

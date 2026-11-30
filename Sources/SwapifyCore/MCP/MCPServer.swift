@@ -121,7 +121,7 @@ public final class MCPServer {
             guard let workspace = Workspace.find(from: root) else {
                 return failure("No swapify.json in \(root.path) or above. Run `swapify init` in the project directory.")
             }
-            let agent = Agent(workspace: workspace)
+            let control = AppControl(workspace: workspace)
             switch name {
             case "reload":
                 let files = arguments["files"] as? [String] ?? []
@@ -131,50 +131,23 @@ public final class MCPServer {
                 if let screenshot = report.screenshot, let image = image(screenshot) { content.append(image) }
                 return ["content": content, "isError": report.status != .live]
             case "ui":
-                return ["content": [text(try agent.elements().map(Self.describe).joined(separator: "\n"))]]
+                return ["content": [text(try control.elements().map(Self.describe).joined(separator: "\n"))]]
             case "tap":
                 guard let label = arguments["label"] as? String else { return failure("Pass `label`.") }
-                let tapped = try agent.tap(label)
+                let tapped = try control.tap(label)
                 Thread.sleep(forTimeInterval: 0.3)
                 return ["content": [text("Tapped \"\(tapped?.label ?? label)\". Visible text: "
-                                         + (try agent.visibleText()).joined(separator: " | "))]]
+                                         + (try control.visibleText()).joined(separator: " | "))]]
             case "screenshot":
-                let path: String
-                let session = workspace.loadSession()
                 let full = arguments["full"] as? Bool == true
-                let url = workspace.screens.appendingPathComponent("screen-\(Int(Date().timeIntervalSince1970)).png")
-                try FileManager.default.createDirectory(at: workspace.screens, withIntermediateDirectories: true)
-                switch session.launch?.place {
-                case .simulator(let udid, let deviceSet) where full:
-                    try Simulator(deviceSet: deviceSet).screenshot(on: udid, to: url)
-                    path = url.path
-                case .device where full:
-                    try agent.device?.screenshot(to: url)
-                    path = url.path
-                case nil where full && session.build.platform != .mac:
-                    return failure("No simulator yet. Call `run`.")
-                default:
-                    path = try agent.snapshot(to: workspace.screens.appendingPathComponent("app-\(Int(Date().timeIntervalSince1970)).png"))
-                }
+                let path = try control.screenshot(full: full, named: "\(full ? "screen" : "app")-\(Int(Date().timeIntervalSince1970))")
                 return ["content": [text(path)] + (image(path).map { [$0] } ?? [])]
             case "run":
-                let launcher = Launcher(workspace: workspace)
-                let session = workspace.loadSession()
                 let named = arguments["target"] as? String
-                guard let target = named.map(Session.Platform.init(rawValue:)) ?? session.launch?.platform ?? session.build.platform ?? .simulator else {
-                    return failure("`target` is simulator, device or mac.")
-                }
-                let udid = arguments["udid"] as? String
-                let runTarget: RunTarget
-                switch target {
-                case .device: runTarget = .device(try Device.choose(Device.connected(), query: udid ?? agent.device?.udid))
-                case .mac: runTarget = .mac
-                case .simulator:
-                    var lastSimulator: String?, deviceSet: String?
-                    if case .simulator(let last, let set) = session.launch?.place { (lastSimulator, deviceSet) = (last, set) }
-                    runTarget = .simulator(udid: udid ?? lastSimulator, deviceSet: deviceSet)
-                }
-                let (build, launch) = try launcher.run(on: runTarget)
+                let platform = named.flatMap(Session.Platform.init(rawValue:))
+                guard named == nil || platform != nil else { return failure("`target` is simulator, device or mac.") }
+                let target = try control.targetLikeLast(platform, udid: arguments["udid"] as? String)
+                let (build, launch) = try control.run(on: target)
                 let warmup = launch.warmup.map { $0.status == .live ? "Warm-up reload passed." : $0.summary } ?? ""
                 let notInTarget = BuildReport.notInTargetMessages(build.notInTarget).map { " " + $0 }.joined()
                 return ["content": [text("Built \(URL(fileURLWithPath: build.app).lastPathComponent) in \(build.ms) ms "
