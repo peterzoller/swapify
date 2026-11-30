@@ -165,11 +165,16 @@ public final class MCPServer {
                     return failure("`target` is simulator, device or mac.")
                 }
                 let udid = arguments["udid"] as? String
-                let device = target == .device ? try Device.choose(Device.connected(), query: udid ?? agent.device?.udid) : nil
-                var lastSimulator: String?, deviceSet: String?
-                if case .simulator(let last, let set) = session.launch?.place { (lastSimulator, deviceSet) = (last, set) }
-                let (build, launch) = try launcher.run(udid: target == .simulator ? udid ?? lastSimulator : nil,
-                                                       deviceSet: deviceSet, device: device, mac: target == .mac)
+                let runTarget: RunTarget
+                switch target {
+                case .device: runTarget = .device(try Device.choose(Device.connected(), query: udid ?? agent.device?.udid))
+                case .mac: runTarget = .mac
+                case .simulator:
+                    var lastSimulator: String?, deviceSet: String?
+                    if case .simulator(let last, let set) = session.launch?.place { (lastSimulator, deviceSet) = (last, set) }
+                    runTarget = .simulator(udid: udid ?? lastSimulator, deviceSet: deviceSet)
+                }
+                let (build, launch) = try launcher.run(on: runTarget)
                 let warmup = launch.warmup.map { $0.status == .live ? "Warm-up reload passed." : $0.summary } ?? ""
                 let notInTarget = BuildReport.notInTargetMessages(build.notInTarget).map { " " + $0 }.joined()
                 return ["content": [text("Built \(URL(fileURLWithPath: build.app).lastPathComponent) in \(build.ms) ms "

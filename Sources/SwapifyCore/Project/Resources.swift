@@ -13,11 +13,12 @@ public enum Resources {
             .deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    /// The simulator agent, with `device` the arm64 iOS one, or with `mac` the macOS one.
-    /// A source checkout builds it when it is missing or older than its sources, unless
-    /// `build` is false: then that is an error, for a caller that only looks.
-    public static func agent(device: Bool = false, mac: Bool = false, build: Bool = true) throws -> URL {
-        let name = mac ? "SwapifyAgent-macos.dylib" : device ? "SwapifyAgent-iphoneos.dylib" : "SwapifyAgent.dylib"
+    /// The agent for `platform`. A source checkout builds it when it is missing or older
+    /// than its sources, unless `build` is false: then that is an error, for a caller
+    /// that only looks.
+    public static func agent(for platform: Session.Platform, build: Bool = true) throws -> URL {
+        let name = platform == .mac ? "SwapifyAgent-macos.dylib"
+            : platform == .device ? "SwapifyAgent-iphoneos.dylib" : "SwapifyAgent.dylib"
         let installed = prefix.appendingPathComponent("lib/swapify/" + name)
         if FileManager.default.fileExists(atPath: installed.path) { return installed }
 

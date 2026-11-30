@@ -46,16 +46,20 @@ public enum Xcode {
         return container?["schemes"] as? [String] ?? []
     }
 
-    /// Builds for the simulator, for macOS, or for the device with that UDID with the
-    /// project's own signing. Like Xcode, a device build may update provisioning profiles
-    /// and register the device with the team.
+    /// Builds for `platform`: the simulator, macOS, or the device with the UDID `device`,
+    /// with the project's own signing. Like Xcode, a device build may update provisioning
+    /// profiles and register the device with the team.
     public static func build(project: URL, scheme: String, derivedData: URL, log: URL,
-                             device: String? = nil, mac: Bool = false) throws -> ProcessResult {
+                             for platform: Session.Platform = .simulator, device: String? = nil) throws -> ProcessResult {
         let flag = project.pathExtension == "xcworkspace" ? "-workspace" : "-project"
-        let destination = device.map { ["-destination", "id=\($0)", "-allowProvisioningUpdates",
-                                         "-allowProvisioningDeviceRegistration"] + deviceReloadSettings }
-            ?? (mac ? ["-destination", "platform=macOS,arch=arm64"] + macReloadSettings
-                    : ["-destination", "generic/platform=iOS Simulator"] + reloadSettings)
+        let destination: [String]
+        switch platform {
+        case .simulator: destination = ["-destination", "generic/platform=iOS Simulator"] + reloadSettings
+        case .mac: destination = ["-destination", "platform=macOS,arch=arm64"] + macReloadSettings
+        case .device:
+            destination = ["-destination", "id=\(device ?? "")", "-allowProvisioningUpdates",
+                           "-allowProvisioningDeviceRegistration"] + deviceReloadSettings
+        }
         return try Shell.run(
             ["xcodebuild", flag, project.path, "-scheme", scheme, "-configuration", "Debug",
              "-derivedDataPath", derivedData.path] + destination + ["build"],
@@ -97,9 +101,9 @@ public enum Xcode {
     /// The app the build made, in the simulator products directory, or the device or macOS
     /// one: the most recently built one that is no test runner and that no other app there
     /// embeds, as an app embeds its helper or watch app. `module` is its Swift module's name.
-    public static func builtApp(derivedData: URL, device: Bool = false, mac: Bool = false) throws -> (path: URL, bundleID: String, module: String) {
-        let products = derivedData.appendingPathComponent(mac ? "Build/Products/Debug"
-                                                          : device ? "Build/Products/Debug-iphoneos"
+    public static func builtApp(derivedData: URL, for platform: Session.Platform = .simulator) throws -> (path: URL, bundleID: String, module: String) {
+        let products = derivedData.appendingPathComponent(platform == .mac ? "Build/Products/Debug"
+                                                          : platform == .device ? "Build/Products/Debug-iphoneos"
                                                           : "Build/Products/Debug-iphonesimulator")
         let all = ((try? FileManager.default.contentsOfDirectory(
             at: products, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -118,7 +122,7 @@ public enum Xcode {
         }
         guard let app = newest else { throw SwapifyError("The build produced no .app in \(products.path)") }
         let plist = try PropertyListSerialization.propertyList(
-            from: Data(contentsOf: app.appendingPathComponent(mac ? "Contents/Info.plist" : "Info.plist")), format: nil) as? [String: Any]
+            from: Data(contentsOf: app.appendingPathComponent(platform == .mac ? "Contents/Info.plist" : "Info.plist")), format: nil) as? [String: Any]
         guard let bundleID = plist?["CFBundleIdentifier"] as? String else {
             throw SwapifyError("\(app.lastPathComponent) has no CFBundleIdentifier")
         }

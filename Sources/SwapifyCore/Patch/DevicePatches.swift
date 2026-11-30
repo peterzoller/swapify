@@ -117,7 +117,7 @@ struct DevicePatches {
     func signedAgent(identity: String) throws -> URL {
         let copy = workspace.stateDirectory.appendingPathComponent("SwapifyAgent.dylib")
         try? FileManager.default.removeItem(at: copy)
-        try FileManager.default.copyItem(at: try Resources.agent(device: true), to: copy)
+        try FileManager.default.copyItem(at: try Resources.agent(for: .device), to: copy)
         let sign = try Shell.run(["codesign", "--force", "--sign", identity, copy.path])
         guard sign.succeeded else { throw SwapifyError("Signing the agent failed:\n\(sign.output)") }
         return copy

@@ -36,33 +36,33 @@ public struct Launcher: Sendable {
         self.workspace = workspace
     }
 
-    /// Builds for the simulator, for `device`, or with `mac` for macOS.
-    public func build(device: Device? = nil, mac: Bool = false) throws -> BuildReport {
-        try workspace.locked { try buildLocked(device: device, mac: mac) }
+    public func build(for target: RunTarget = .simulator()) throws -> BuildReport {
+        try workspace.locked { try buildLocked(for: target) }
     }
 
-    private func buildLocked(device: Device?, mac: Bool) throws -> BuildReport {
+    private func buildLocked(for target: RunTarget) throws -> BuildReport {
         let start = ContinuousClock.now
         let started = Date()
         let configuration = try workspace.loadConfiguration()
         var session = workspace.loadSession()
         try FileManager.default.createDirectory(at: workspace.stateDirectory, withIntermediateDirectories: true)
 
+        let platform = target.platform
+        var device: String?
+        if case .device(let phone) = target { device = phone.udid }
         let project = workspace.root.appendingPathComponent(configuration.project)
         let result = try Xcode.build(project: project, scheme: configuration.scheme,
-                                     derivedData: workspace.derivedData, log: workspace.buildLog, device: device?.udid,
-                                     mac: mac)
+                                     derivedData: workspace.derivedData, log: workspace.buildLog, for: platform, device: device)
         let log = (try? String(contentsOf: workspace.buildLog, encoding: .utf8)) ?? ""
         guard result.succeeded else {
-            if device != nil, let problem = Xcode.signingProblem(inBuildLog: log) { throw SwapifyError(problem) }
+            if platform == .device, let problem = Xcode.signingProblem(inBuildLog: log) { throw SwapifyError(problem) }
             let errors = Xcode.errors(inBuildLog: log)
                 + BuildReport.notInTargetMessages(session.build.borrowed.keys.sorted().filter { FileManager.default.fileExists(atPath: $0) })
             throw SwapifyError("The build failed. Full log: \(workspace.buildLog.path)\n" + errors.joined(separator: "\n"))
         }
 
         // Commands are printed only for files that compiled in this build.
-        let platform: Session.Platform = device != nil ? .device : mac ? .mac : .simulator
-        let app = try Xcode.builtApp(derivedData: workspace.derivedData, device: device != nil, mac: mac)
+        let app = try Xcode.builtApp(derivedData: workspace.derivedData, for: platform)
         if let last = session.build.platform, last != platform { try workspace.remember(session.build.commands, for: last) }
         let notInTarget = session.recordBuild(Xcode.frontendCommands(inBuildLog: log, for: platform, preferring: app.module),
                                               for: platform, remembered: workspace.rememberedCommands(for: platform))
@@ -72,7 +72,7 @@ public struct Launcher: Sendable {
         }
         try BuiltFiles(workspace: workspace).save(Array(session.build.commands.keys), builtSince: started)
         try? FileManager.default.removeItem(at: workspace.links)  // of the files changed since the last build
-        if device != nil { try DevicePatches(workspace: workspace).prepare(app: app.path) }
+        if platform == .device { try DevicePatches(workspace: workspace).prepare(app: app.path) }
         session.build.appPath = app.path.path
         session.build.bundleID = app.bundleID
         try workspace.save(session)
@@ -80,57 +80,78 @@ public struct Launcher: Sendable {
                            reloadableFiles: session.build.commands.count, ms: milliseconds(since: start), notInTarget: notInTarget)
     }
 
-    /// Installs and launches the built app with the agent, then waits for its
-    /// first screen. Without a device it uses the simulator of the last launch if it
-    /// is still booted, then any booted simulator, and otherwise boots one.
-    /// With `device`, it installs and launches the device build on that device instead.
-    public func launch(udid: String? = nil, deviceSet: String? = nil, device: Device? = nil,
-                       mac: Bool = false) throws -> LaunchReport {
-        try workspace.locked { try launchLocked(udid: udid, deviceSet: deviceSet, device: device, mac: mac) }
+    /// Installs and launches the built app with the agent on `target`, then waits for its
+    /// first screen.
+    public func launch(on target: RunTarget = .simulator()) throws -> LaunchReport {
+        switch target {
+        case .simulator(let udid, let deviceSet): try launch(SimulatorLaunch(udid: udid, deviceSet: deviceSet))
+        case .device(let device): try launch(DeviceLaunch(device: device, workspace: workspace))
+        case .mac: try launch(MacLaunch())
+        }
     }
 
     /// Builds, then launches, with no reload of another command in between: such a reload
     /// would patch the app that still runs with the commands of the new build.
-    public func run(udid: String? = nil, deviceSet: String? = nil, device: Device? = nil,
-                    mac: Bool = false) throws -> (build: BuildReport, launch: LaunchReport) {
+    public func run(on target: RunTarget = .simulator()) throws -> (build: BuildReport, launch: LaunchReport) {
         try workspace.locked {
-            let build = try build(device: device, mac: mac)
-            return (build, try launch(udid: udid, deviceSet: deviceSet, device: device, mac: mac))
+            let build = try build(for: target)
+            return (build, try launch(on: target))
         }
     }
 
-    private func launchLocked(udid: String?, deviceSet: String?, device: Device?, mac: Bool) throws -> LaunchReport {
-        if let device { return try launch(on: device) }
-        if mac { return try launchOnMac() }
-        var session = workspace.loadSession()
-        guard let appPath = session.build.appPath, let bundleID = session.build.bundleID, session.build.platform == .simulator else {
-            throw SwapifyError(session.build.platform.map { "The last build is for \($0.name). Run `swapify run` to build for the simulator." }
-                               ?? "Nothing is built yet. Run `swapify run`.")
+    /// A launch, which is the same in every place but for how the app gets there and
+    /// starts (`platform`): a new port and token, the start, the launch record in the
+    /// session, the wait for the app's agent and first screen, and the warm-up reload.
+    /// The session gets its new launch once the app has started, so a start that fails
+    /// leaves the record of the app that may still run.
+    func launch(_ platform: some LaunchPlatform) throws -> LaunchReport {
+        try workspace.locked {
+            var session = workspace.loadSession()
+            guard let appPath = session.build.appPath, let bundleID = session.build.bundleID,
+                  session.build.platform == platform.platform else {
+                throw SwapifyError(Self.notBuilt(for: platform.platform, last: session.build.platform))
+            }
+            try platform.checkReady()
+            // The console of the last launch on a device.
+            Self.stopConsole(session.launch?.device?.consolePID)
+            let port = try Agent.freePort(), token = Session.newToken(), console = workspace.consoleLog
+            workspace.removeReloadFiles()
+            let place = try platform.start(app: URL(fileURLWithPath: appPath), bundleID: bundleID, port: port, token: token,
+                                           console: console, after: session.launch)
+            let launch = Session.Launch(place: place, port: port, token: token)
+            session.launch = launch
+            try workspace.save(session)
+
+            // A plain connection: the device checks of Agent(launch:) cost a second per try.
+            let ping = try waitForApp(Agent(port: port, host: launch.device?.host, token: token), bundleID: bundleID,
+                                      seconds: platform.patience.seconds, pause: platform.patience.pause,
+                                      check: { try platform.checkStarting(in: place, port: port, console: console) },
+                                      timedOut: { platform.timedOut(console: console) })
+            var report: LaunchReport
+            switch place {
+            case .simulator(let udid, _):
+                report = LaunchReport(udid: udid, bundleID: bundleID, port: port, console: console.path)
+            case .device(let phone):
+                report = LaunchReport(udid: phone.udid, bundleID: bundleID, port: port, console: console.path)
+                report.device = phone.name
+                report.traced = ping.traced
+            case .mac:
+                report = LaunchReport(udid: "macOS", bundleID: bundleID, port: port, console: console.path)
+            }
+            report.warmup = try warmUp(session)
+            return report
         }
-        // The last run was on a device: stop its console.
-        Self.stopConsole(session.launch?.device?.consolePID)
-        let simulator = Simulator(deviceSet: deviceSet)
-        var previous: String?
-        if case .simulator(let last, let set) = session.launch?.place, set == deviceSet { previous = last }
-        let device = try udid ?? simulator.bootedDevice(preferring: previous) ?? simulator.bootNewestiPhone()
-        let agentDylib = try Resources.agent()
+    }
 
-        try simulator.install(app: URL(fileURLWithPath: appPath), on: device)
-        let launch = Session.Launch(place: .simulator(udid: device, deviceSet: deviceSet), port: try Agent.freePort())
-        session.launch = launch
-        try workspace.save(session)
-        workspace.removeReloadFiles()
-        try simulator.launch(bundleID: bundleID, on: device, agent: agentDylib, port: launch.port,
-                             token: launch.token, console: workspace.consoleLog)
-
-        _ = try waitForApp(Agent(port: launch.port, token: launch.token), bundleID: bundleID, seconds: 20) {
-            "The agent did not start within 20 s. See \(workspace.consoleLog.path)"
+    /// Why a launch on `platform` has nothing to start. `last` is the platform of the last build.
+    private static func notBuilt(for platform: Session.Platform, last: Session.Platform?) -> String {
+        switch platform {
+        case .simulator:
+            last.map { "The last build is for \($0.name). Run `swapify run` to build for the simulator." }
+                ?? "Nothing is built yet. Run `swapify run`."
+        case .device: "Nothing is built for a device yet. Run `swapify run --device`."
+        case .mac: "Nothing is built for macOS yet. Run `swapify run --mac`."
         }
-
-        var report = LaunchReport(udid: device, bundleID: bundleID, port: launch.port,
-                                  console: workspace.consoleLog.path)
-        report.warmup = try warmUp(session)
-        return report
     }
 
     /// The first reload of a process pays a one-time dlopen cost. This reloads one
@@ -143,88 +164,6 @@ public struct Launcher: Sendable {
         guard let file = files.filter({ built.hasCopy(of: $0.0) }).min(by: { ($0.1, $0.0) < ($1.1, $1.0) })?.0
                 ?? files.map(\.0).min() else { return nil }
         return try Reloader(workspace: workspace).reload(files: [file], snapshot: false, markChanged: false)
-    }
-
-    /// Installs the device build, signs the agent with the app's identity, copies it
-    /// into the app's `tmp/`, and launches the app with it and a new session token.
-    private func launch(on device: Device) throws -> LaunchReport {
-        var session = workspace.loadSession()
-        guard let appPath = session.build.appPath, let bundleID = session.build.bundleID, session.build.platform == .device else {
-            throw SwapifyError("Nothing is built for a device yet. Run `swapify run --device`.")
-        }
-        guard device.developerMode else { throw SwapifyError(Self.developerModeOff(device)) }
-        guard try !device.isLocked() else { throw SwapifyError("\(device.name) is locked. Unlock it, then run again.") }
-        Self.stopConsole(session.launch?.device?.consolePID)
-
-        let app = URL(fileURLWithPath: appPath)
-        try device.install(app: app)
-        let identity = try DevicePatches.signingIdentity(of: app)
-        let agentPath = try device.copyToTemporaryDirectory(
-            try DevicePatches(workspace: workspace).signedAgent(identity: identity), bundleID: bundleID)
-        var phone = Session.Launch.OnDevice(udid: device.udid, name: device.name, signingIdentity: identity)
-        let port = try Agent.freePort(), token = Session.newToken()
-        workspace.removeReloadFiles()
-        phone.consolePID = try device.launch(
-            bundleID: bundleID,
-            environment: ["DYLD_INSERT_LIBRARIES": agentPath, "SWAPIFY_PORT": String(port), "SWAPIFY_TOKEN": token],
-            console: workspace.consoleLog)
-        phone.host = try device.tunnelAddress()
-        session.launch = Session.Launch(place: .device(phone), port: port, token: token)
-        try workspace.save(session)
-
-        // Wait for this app's agent, then for the app to show a screen. A plain
-        // connection: the device checks of Agent(launch:) cost a second per try.
-        let agent = Agent(port: port, host: phone.host, token: token)
-        let consolePID = phone.consolePID
-        let ping = try waitForApp(agent, bundleID: bundleID, seconds: 40, pause: 0.3, check: {
-            let console = (try? String(contentsOf: workspace.consoleLog, encoding: .utf8)) ?? ""
-            if let consolePID, waitpid(consolePID, nil, WNOHANG) == consolePID {
-                throw SwapifyError("The app did not start on \(device.name):\n" + console.suffix(1500))
-            }
-            // The port is free on the Mac, where it was chosen, but taken on the phone.
-            if console.contains("cannot listen on port \(port)") {
-                throw SwapifyError("Port \(port) is in use on \(device.name). Run `swapify run --device` again: it takes another port.")
-            }
-        }) {
-            (try? device.isLocked()) == true ? "\(device.name) locked while the app started. Unlock it, then run again."
-                : "The agent did not start within 40 s. See \(workspace.consoleLog.path)"
-        }
-        var report = LaunchReport(udid: device.udid, bundleID: bundleID, port: port,
-                                  console: workspace.consoleLog.path)
-        report.device = device.name
-        report.traced = ping.traced
-        report.warmup = try warmUp(session)
-        return report
-    }
-
-    /// Launches the macOS build with the agent, through LaunchServices as Finder does, after
-    /// quitting the copy that the last launch started.
-    private func launchOnMac() throws -> LaunchReport {
-        var session = workspace.loadSession()
-        guard let appPath = session.build.appPath, let bundleID = session.build.bundleID, session.build.platform == .mac else {
-            throw SwapifyError("Nothing is built for macOS yet. Run `swapify run --mac`.")
-        }
-        Self.stopConsole(session.launch?.device?.consolePID)
-        let executable = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/MacOS").path + "/"
-        Self.quitMacApp(executable: executable)
-        let agentDylib = try Resources.agent(mac: true)
-        let launch = Session.Launch(place: .mac, port: try Agent.freePort())
-        session.launch = launch
-        try workspace.save(session)
-        workspace.removeReloadFiles()
-        try? FileManager.default.removeItem(at: workspace.consoleLog)
-        let console = workspace.consoleLog.path
-        let open = try Shell.run(["/usr/bin/open", "-n", "--env", "DYLD_INSERT_LIBRARIES=\(agentDylib.path)",
-                                  "--env", "SWAPIFY_PORT=\(launch.port)", "--env", "SWAPIFY_TOKEN=\(launch.token)",
-                                  "--stdout", console, "--stderr", console, appPath])
-        guard open.succeeded else { throw SwapifyError("Launching \(appPath) failed:\n\(open.output)") }
-
-        _ = try waitForApp(Agent(port: launch.port, token: launch.token), bundleID: bundleID, seconds: 20) {
-            "The agent did not start within 20 s. See \(console)"
-        }
-        var report = LaunchReport(udid: "macOS", bundleID: bundleID, port: launch.port, console: console)
-        report.warmup = try warmUp(session)
-        return report
     }
 
     /// Waits for this launch's agent to answer, then for the app's first screen: its
@@ -248,28 +187,6 @@ public struct Launcher: Sendable {
             try check()
             guard ContinuousClock.now < deadline else { throw SwapifyError(timedOut()) }
             Thread.sleep(forTimeInterval: pause)
-        }
-    }
-
-    /// Quits the running copies of the app whose executables are in the folder
-    /// `executable`: found by the path of each process's executable, not by its command
-    /// line, which a debugger or a `tail` of the app's log has too. One that does not quit
-    /// in 5 s is killed.
-    static func quitMacApp(executable: String) {
-        var all = [pid_t](repeating: 0, count: 8192)
-        let count = Int(proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.size)))
-        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let pids = all.prefix(max(count, 0)).filter { pid in
-            let length = proc_pidpath(pid, &path, UInt32(path.count))
-            return pid != getpid() && length > 0
-                && String(decoding: path.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self).hasPrefix(executable)
-        }
-        for (signal, seconds) in [(SIGTERM, 5.0), (SIGKILL, 2.0)] {
-            let running = pids.filter { kill($0, 0) == 0 }
-            guard !running.isEmpty else { return }
-            for pid in running { kill(pid, signal) }
-            let deadline = Date().addingTimeInterval(seconds)
-            while running.contains(where: { kill($0, 0) == 0 }), Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
         }
     }
 

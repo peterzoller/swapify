@@ -61,9 +61,9 @@ public struct Doctor: Sendable {
     private func agentDylib() -> Check {
         // A check looks, and does not build: in a source checkout the agent is built by `swapify run`.
         do {
-            let url = try Resources.agent(build: false)
-            _ = try Resources.agent(device: true, build: false)
-            _ = try Resources.agent(mac: true, build: false)
+            let url = try Resources.agent(for: .simulator, build: false)
+            _ = try Resources.agent(for: .device, build: false)
+            _ = try Resources.agent(for: .mac, build: false)
             return Check(name: "Agent", status: .ok, detail: url.deletingLastPathComponent().path + " (simulator, device and macOS)")
         } catch {
             let notBuilt = "\(error)".contains("not built yet")

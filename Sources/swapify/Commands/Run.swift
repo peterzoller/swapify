@@ -30,16 +30,17 @@ extension Swapify {
             let workspace = try currentWorkspace()
             let launcher = Launcher(workspace: workspace)
             let configuration = try workspace.loadConfiguration()
-            let target = device ? try Device.choose(Device.connected(), query: udid) : nil
-            if let target, !target.developerMode { throw ValidationError(Launcher.developerModeOff(target)) }
+            let phone = device ? try Device.choose(Device.connected(), query: udid) : nil
+            if let phone, !phone.developerMode { throw ValidationError(Launcher.developerModeOff(phone)) }
+            let target: RunTarget = phone.map { .device($0) } ?? (mac ? .mac : .simulator(udid: udid, deviceSet: deviceSet))
             var build: BuildReport?
             let launch: LaunchReport
             if noBuild {
-                Terminal.progress(target.map { "Installing and launching on \($0.name)…" } ?? "Launching…")
-                launch = try launcher.launch(udid: device ? nil : udid, deviceSet: deviceSet, device: target, mac: mac)
+                Terminal.progress(phone.map { "Installing and launching on \($0.name)…" } ?? "Launching…")
+                launch = try launcher.launch(on: target)
             } else {
-                Terminal.progress("Building \(configuration.scheme) (Debug, reloadable\(target.map { ", for \($0.name)" } ?? "")), then launching…")
-                (build, launch) = try launcher.run(udid: device ? nil : udid, deviceSet: deviceSet, device: target, mac: mac)
+                Terminal.progress("Building \(configuration.scheme) (Debug, reloadable\(phone.map { ", for \($0.name)" } ?? "")), then launching…")
+                (build, launch) = try launcher.run(on: target)
             }
             if output.json {
                 struct RunReport: Encodable { var build: BuildReport?; var launch: LaunchReport }

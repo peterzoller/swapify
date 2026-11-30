@@ -220,6 +220,123 @@ import Testing
     }
 }
 
+/// A place for a launch in a test. Its app is a fake agent, which listens once the
+/// launch starts it, on the port and with the token that the launch chose.
+private final class FakePlace: LaunchPlatform, @unchecked Sendable {
+    let platform: Session.Platform
+    let place: Session.Launch.Place
+    var notReady: String?
+    var cannotStart: String?
+    private(set) var app: FakeAgent?
+    private(set) var token: String?
+    /// The launch before this one, as `start` got it.
+    private(set) var last: Session.Launch?
+
+    init(_ place: Session.Launch.Place) {
+        self.place = place
+        platform = Session.Launch(place: place, port: 0).platform
+    }
+
+    func checkReady() throws {
+        if let notReady { throw SwapifyError(notReady) }
+    }
+
+    func start(app: URL, bundleID: String, port: UInt16, token: String, console: URL,
+               after last: Session.Launch?) throws -> Session.Launch.Place {
+        if let cannotStart { throw SwapifyError(cannotStart) }
+        let screen = #"{"ok":true,"elements":[{"label":"Hello","value":"","traits":[],"frame":[0,0,1,1]}]}"#
+        self.app = try FakeAgent(token: token, replies: ["ui": screen], port: port)
+        self.token = token
+        self.last = last
+        return place
+    }
+}
+
+/// The launch sequence, with a fake place in the role of the simulator, the iPhone or the Mac.
+@Suite struct LaunchSequenceTests {
+    private let phone = Session.Launch.OnDevice(udid: "U", name: "Phone", signingIdentity: "-", host: "127.0.0.1")
+
+    /// A project whose last build is for `platform`, and whose last launch, if any, was in `place`.
+    private func workspace(builtFor platform: Session.Platform, lastLaunch place: Session.Launch.Place? = nil) throws -> Workspace {
+        let workspace = Workspace(root: FileManager.default.temporaryDirectory.appendingPathComponent("swapify-\(UUID().uuidString)"))
+        var session = Session()
+        session.build.platform = platform
+        session.build.appPath = "/built/App.app"
+        session.build.bundleID = "app"  // what the fake agent's ping says
+        session.launch = place.map { Session.Launch(place: $0, port: 5000, token: "old") }
+        session.launch?.generation = 7
+        try workspace.save(session)
+        return workspace
+    }
+
+    @Test func aLaunchRecordsWhereTheAppRunsWithANewPortAndToken() throws {
+        let workspace = try workspace(builtFor: .mac, lastLaunch: .simulator(udid: "S", deviceSet: nil))
+        defer { try? FileManager.default.removeItem(at: workspace.root) }
+        try FileManager.default.createDirectory(at: workspace.patches.appendingPathComponent("7-abcd"), withIntermediateDirectories: true)
+        let mac = FakePlace(.mac)
+
+        let report = try Launcher(workspace: workspace).launch(mac)
+
+        let launch = try #require(workspace.loadSession().launch)
+        #expect(launch.platform == .mac && launch.generation == 0)
+        #expect(launch.port != 5000 && launch.token != "old" && launch.token == mac.token)
+        #expect(report.udid == "macOS" && report.bundleID == "app" && report.port == launch.port && report.device == nil)
+        #expect(mac.last?.port == 5000)  // the place sees the launch before it
+        #expect(!FileManager.default.fileExists(atPath: workspace.patches.path))  // no patch of the last app stays
+        #expect(mac.app?.lines().prefix(3) == ["auth \(launch.token)", "ping", "auth \(launch.token)"])
+    }
+
+    @Test func aLaunchOnADeviceReportsTheDevice() throws {
+        let workspace = try workspace(builtFor: .device)
+        defer { try? FileManager.default.removeItem(at: workspace.root) }
+        let device = FakePlace(.device(phone))
+        let report = try Launcher(workspace: workspace).launch(device)
+        #expect(report.udid == "U" && report.device == "Phone")
+        #expect(workspace.loadSession().launch?.device?.name == "Phone")
+        _ = device.app?.lines()
+    }
+
+    /// The session gets the new launch once the app has started.
+    @Test func aStartThatFailsKeepsTheLastLaunch() throws {
+        let workspace = try workspace(builtFor: .simulator, lastLaunch: .simulator(udid: "S", deviceSet: nil))
+        defer { try? FileManager.default.removeItem(at: workspace.root) }
+        let simulator = FakePlace(.simulator(udid: "S2", deviceSet: nil))
+        simulator.cannotStart = "simctl launch failed"
+        #expect { try Launcher(workspace: workspace).launch(simulator) } throws: { "\($0)" == "simctl launch failed" }
+        let launch = try #require(workspace.loadSession().launch)
+        #expect(launch.port == 5000 && launch.token == "old" && launch.generation == 7)
+    }
+
+    @Test func aPlaceThatIsNotReadyStartsNothing() throws {
+        let workspace = try workspace(builtFor: .device)
+        defer { try? FileManager.default.removeItem(at: workspace.root) }
+        let device = FakePlace(.device(phone))
+        device.notReady = "Phone is locked. Unlock it, then run again."
+        #expect { try Launcher(workspace: workspace).launch(device) } throws: { "\($0)" == "Phone is locked. Unlock it, then run again." }
+        #expect(device.app == nil && workspace.loadSession().launch == nil)
+    }
+
+    @Test func aBuildForAnotherPlatformIsNotLaunched() throws {
+        let workspace = try workspace(builtFor: .mac)
+        defer { try? FileManager.default.removeItem(at: workspace.root) }
+        let launcher = Launcher(workspace: workspace)
+        let simulator = FakePlace(.simulator(udid: "S", deviceSet: nil)), device = FakePlace(.device(phone))
+        #expect { try launcher.launch(simulator) } throws: {
+            "\($0)" == "The last build is for macOS. Run `swapify run` to build for the simulator."
+        }
+        #expect { try launcher.launch(device) } throws: { "\($0)" == "Nothing is built for a device yet. Run `swapify run --device`." }
+        #expect(simulator.app == nil && device.app == nil)
+
+        let empty = Workspace(root: FileManager.default.temporaryDirectory.appendingPathComponent("swapify-\(UUID().uuidString)"))
+        #expect { try Launcher(workspace: empty).launch(FakePlace(.simulator(udid: "S", deviceSet: nil))) } throws: {
+            "\($0)" == "Nothing is built yet. Run `swapify run`."
+        }
+        #expect { try Launcher(workspace: empty).launch(FakePlace(.mac)) } throws: {
+            "\($0)" == "Nothing is built for macOS yet. Run `swapify run --mac`."
+        }
+    }
+}
+
 @Suite struct LaunchTests {
     /// An app with no accessibility elements, such as a game view: the fake agent's `ui`
     /// has none. The launch must not wait for elements that never come.
@@ -250,7 +367,7 @@ import Testing
         try app.run()
         try other.run()
         defer { other.terminate() }
-        Launcher.quitMacApp(executable: folder.path + "/")
+        MacLaunch.quit(executable: folder.path + "/")
         app.waitUntilExit()
         #expect(!app.isRunning && other.isRunning)
     }
@@ -272,7 +389,8 @@ private final class FakeAgent: @unchecked Sendable {
     private var stopping = false
     private let done = DispatchSemaphore(value: 0)
 
-    init(token: String, answers: Int = .max, replies: [String: String] = [:]) throws {
+    /// Listens on `port`, or with 0 on a free port.
+    init(token: String, answers: Int = .max, replies: [String: String] = [:], port: UInt16 = 0) throws {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         self.fd = fd
         self.token = token
@@ -280,6 +398,7 @@ private final class FakeAgent: @unchecked Sendable {
         self.replies = replies
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         _ = withUnsafeMutablePointer(to: &address) {
@@ -287,7 +406,7 @@ private final class FakeAgent: @unchecked Sendable {
                 bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
             }
         }
-        port = UInt16(bigEndian: address.sin_port)
+        self.port = UInt16(bigEndian: address.sin_port)
         listen(fd, 4)
         Thread.detachNewThread { [self] in
             while true {
