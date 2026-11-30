@@ -111,7 +111,9 @@ A struct or enum with a fixed layout has static metadata, `$s…Mf`, with `$s…
 
 A witness table has one word for the conformance descriptor and one per protocol requirement. The agent reads `NumRequirements` at offset 16 of the protocol descriptor that the conformance's relative indirectable pointer names.
 
-The jumps are written to a private copy of the code page (`vm_protect` with `VM_PROT_COPY`), then the page is made executable again and the instruction cache is flushed. Simulator processes are ad hoc signed and not hardened, so this is allowed. A device does not allow it.
+The jumps are written to a private copy of the code page (`vm_protect` with `VM_PROT_COPY`), then the page gets its protection back and the instruction cache is flushed. A constant page that a copy goes to gets its protection back too. Simulator processes are ad hoc signed and not hardened, so this is allowed. A device does not allow it.
+
+An accessor of 16 bytes or more gets the jump above, which reaches any address. Some are 12 bytes: the addressor of a static with a constant initial value is `adrp, add, ret`. It gets `adrp x16, <page>; add x16, x16, <offset>; br x16`, which reaches 4 GB either way, and a patch loads within that of the app. If an accessor, a slot or a copy cannot be written, the agent rejects the patch before any old code points at it (`needsRebuild`): a patch that kept its own copy would run with two values of one static, or two types.
 
 dyld never unloads an image that contains Swift or Objective-C, so each reload stays mapped: 65 KB for a small view file, 1.5 MB for a large reducer file. The Objective-C runtime logs `Class … is implemented in both`, which is expected.
 

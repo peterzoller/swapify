@@ -105,9 +105,17 @@ try:
          '            .navigationTitle("Today")\n'
          '            .safeAreaInset(edge: .bottom) { Text(String(reflecting: Probe.self)).font(.caption2) }\n')
     open(list_view, "a").write("\nprivate struct Probe {}\n")
+    # A static with a constant initial value, built into the app: patched code must count in
+    # the app's variable, not in a copy of its own.
+    edit(list_view, '{ Text(String(reflecting: Probe.self)).font(.caption2) }',
+         '{ VStack { Text(String(reflecting: Probe.self)).font(.caption2); Text("\\(Stats.toggles) toggles") } }')
+    edit(model, "        items[index].done.toggle()\n", "        items[index].done.toggle()\n        Stats.toggles += 1\n")
+    open(model, "a").write("\nenum Stats {\n    nonisolated(unsafe) static var toggles = 0\n}\n")
+    built_model = open(model).read()
     run = cli("run", *sys.argv[1:])
     check("build, launch and warm-up", run.get("launch", {}).get("warmup", {}).get("status") == "live", run)
     built_probe = [label for label in labels() if label.endswith(".Probe")]
+    tap("Refresh SwiftUI"), tap("Refresh SwiftUI")  # the app's own code counts two toggles
 
     if "--device" not in sys.argv:  # a device agent is not reachable from 127.0.0.1
         stolen = os.path.join(example, ".swapify", "stolen.png")
@@ -133,7 +141,7 @@ try:
     edit(model, "    var done = false\n", "    var done = false\n    var priority = 0\n")
     result = cli("reload", model)
     check("layout change needs rebuild", result["status"] == "needsRebuild", result)
-    open(model, "w").write(originals[model])
+    open(model, "w").write(built_model)
 
     edit(model, "        items[index].done.toggle()\n",
          "        items[index].done.toggle()\n        items.sort { !$0.done && $1.done }\n")
@@ -142,6 +150,8 @@ try:
     buttons = [label for label in labels() if label in ("Write the agent", "Patch chain roots", "Refresh SwiftUI")]
     check("model behavior change runs", result["status"] == "live" and tapped and buttons[-1] == "Write the agent",
           {"reload": result, "buttons": buttons})
+    shown = labels()
+    check("patched code counts in the app's static", "3 toggles" in shown, shown)
 
     # A stored property added to the model, a class the app was built with: the existing
     # TaskModel object keeps its layout and the new property lives beside it.

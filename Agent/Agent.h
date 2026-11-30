@@ -49,9 +49,11 @@ SWPSymbol *SWPSymbolTableLookup(const SWPSymbolTable *table, const char *name);
 void SWPSymbolTableFree(SWPSymbolTable *table);
 int SWPImageIndex(const char *path, uint32_t first);
 
-// Memory.m: writes into loaded images.
-BOOL SWPWriteJump(uintptr_t at, uintptr_t to);
-void SWPWriteWord(uintptr_t at, uint64_t value);
+// Memory.m: writes into loaded images. Both return NO if nothing could be written.
+// SWPWriteJump makes the function at `at`, of `size` bytes, jump to `to`: 16 bytes hold a
+// jump to any address, 12 bytes a jump within 4 GB, and a smaller function holds none.
+BOOL SWPWriteJump(uintptr_t at, size_t size, uintptr_t to);
+BOOL SWPWriteWord(uintptr_t at, uint64_t value);
 
 // Layout.m: compares two nominal type descriptors.
 const char *SWPLayoutDifference(const uint8_t *old, const uint8_t *new);

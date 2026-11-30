@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- In the simulator and on macOS, reloaded code got its own copy of a static or global with a constant initial value, such as `static var count = 0`: it read 0 again, and what it wrote was lost to the rest of the app. The accessor of such a variable is 12 bytes, and the agent left every accessor under 16 bytes alone, without a word (#24). It now redirects them too, and rejects a patch that it cannot bind to the app.
+- A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).
 - The app ended with `SIGPIPE` when the CLI went away before it read a reply, and `swapify watch` and `swapify mcp` ended the same way when the app went away (#17).

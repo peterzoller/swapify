@@ -48,7 +48,7 @@ Stores the bytes that follow the line in the app's `tmp/`, under the last path c
 
 ```text
 load /path/to/.swapify/patches/4-1A2B3C4D/patch.dylib
-{"ok":true,"generation":4,"replaced":12,"added":0,"objcReplaced":6,"objcAdded":0,"sharedAccessors":7,"sharedWitnessTables":3,"sharedMetadata":1,"tooSmall":0,"dlopenMs":3.1,"patchMs":0.4}
+{"ok":true,"generation":4,"replaced":12,"added":0,"objcReplaced":6,"objcAdded":0,"sharedAccessors":7,"sharedWitnessTables":3,"sharedMetadata":1,"dlopenMs":3.1,"patchMs":0.4}
 ```
 
 | Field | Meaning |
@@ -60,7 +60,12 @@ load /path/to/.swapify/patches/4-1A2B3C4D/patch.dylib
 | `sharedAccessors` | Patch accessors and addressors that now jump to the app's |
 | `sharedWitnessTables` | Witness tables copied from the app |
 | `sharedMetadata` | Metadata slots filled with the app's metadata (simulator) |
-| `tooSmall` | Accessors shorter than the 16-byte jump; they were left alone |
+
+A patch that cannot share something with the app is rejected, before any old code points at it:
+
+```text
+{"ok":false,"needsRebuild":true,"error":"the patch could not share $s4Demo6ConfigO5countSivau with the app","reason":"…"}
+```
 
 A layout change rejects the patch:
 

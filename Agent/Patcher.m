@@ -89,10 +89,15 @@ static SWPSymbol *original(size_t offset, const char *name) {
 }
 
 // device: these three helpers are __unused on a device, which skips the jumps, copies and guard.
+// The size of the symbol at `address`: up to the next symbol in `addresses`, which is sorted.
 __unused static size_t symbolSize(uintptr_t address, const uintptr_t *addresses, size_t count) {
-    for (size_t i = 0; i < count; i++)
-        if (addresses[i] > address) return addresses[i] - address;
-    return 0;
+    size_t low = 0, high = count;
+    while (low < high) {
+        size_t middle = (low + high) / 2;
+        if (addresses[middle] > address) high = middle;
+        else low = middle + 1;
+    }
+    return low < count ? addresses[low] - address : 0;
 }
 
 // Words in a witness table: the conformance descriptor plus one per protocol
@@ -136,7 +141,8 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
     size_t addressCount;
     SWPImage patch = SWPImageRead((uint32_t)index, &addresses, &addressCount);
 
-    int accessors = 0, tooSmall = 0, witnessTables = 0, sharedMetadata = 0, objcAdded = 0;
+    int accessors = 0, witnessTables = 0, sharedMetadata = 0, objcAdded = 0;
+    __unused const char *unshared = NULL;  // the first symbol that could not be redirected to the app's
     // Classes with @objc members, which have Objective-C thunks `$s…To`: NSObject
     // subclasses, such as every UIKit class. Only their method lists are read. A pure Swift
     // class has none, and reading its metadata before it is initialized is not safe.
@@ -161,13 +167,14 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
         return rejection;
     }
 
-    // New -> old. This runs before any patch code can run.
+    // New -> old. This runs before any patch code can run. An accessor can be as short as
+    // 12 bytes: the addressor of a static with a constant initial value is `adrp, add, ret`.
     for (size_t i = 0; i < patch.accessors.count; i++) {
         SWPSymbol *symbol = &patch.accessors.symbols[i];
         SWPSymbol *old = original(offsetof(SWPImage, accessors), symbol->name);
         if (!old) continue;
-        if (symbolSize(symbol->address, addresses, addressCount) < 16) tooSmall++;
-        else if (SWPWriteJump(symbol->address, old->address)) accessors++;
+        if (SWPWriteJump(symbol->address, symbolSize(symbol->address, addresses, addressCount), old->address)) accessors++;
+        else if (!unshared) unshared = symbol->name;
     }
     // Code that names a type's static metadata directly reads it from a slot
     // (MetadataSlots.swift). A type the app has gets the app's metadata: the patch's
@@ -179,8 +186,16 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
         snprintf(name, sizeof name, "_%s", slot->name + strlen("_swapify.meta."));
         SWPSymbol *old = original(offsetof(SWPImage, metadata), name);
         if (!old) continue;
-        SWPWriteWord(slot->address, old->address);
-        sharedMetadata++;
+        if (SWPWriteWord(slot->address, old->address)) sharedMetadata++;
+        else if (!unshared) unshared = slot->name;
+    }
+    // A patch that kept a copy of something the app has would run with two of it: two
+    // values of a static, or two types. Nothing points at the patch's code yet, so it stays
+    // loaded but inert.
+    if (unshared) {
+        NSString *reason = [NSString stringWithFormat:@"the patch could not share %s with the app", unshared + 1];
+        free(addresses);
+        return @{@"ok" : @NO, @"needsRebuild" : @YES, @"error" : reason, @"reason" : reason};
     }
     // Methods new in the edit, such as a new action, from the patch's own copy of each
     // class. A device patch registers no classes, so there a new @objc method needs a
@@ -214,7 +229,7 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
     for (size_t i = 0; i < patch.fieldOffsets.count; i++) {
         SWPSymbol *symbol = &patch.fieldOffsets.symbols[i];
         SWPSymbol *old = original(offsetof(SWPImage, fieldOffsets), symbol->name);
-        if (old) SWPWriteWord(symbol->address, *(const uint64_t *)old->address);
+        if (old && !SWPWriteWord(symbol->address, *(const uint64_t *)old->address) && !unshared) unshared = symbol->name;
     }
     // The patch's witness tables name the patch's conformance descriptors,
     // which do not match the app's metadata. Their function entries still
@@ -225,9 +240,16 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
         if (!old) continue;
         size_t words = witnessTableWords(old->address);
         if (!words || words != witnessTableWords(symbol->address)) continue;
+        BOOL copied = YES;
         for (size_t w = 0; w < words; w++)
-            SWPWriteWord(symbol->address + 8 * w, ((const uint64_t *)old->address)[w]);
-        witnessTables++;
+            copied = SWPWriteWord(symbol->address + 8 * w, ((const uint64_t *)old->address)[w]) && copied;
+        if (copied) witnessTables++;
+        else if (!unshared) unshared = symbol->name;
+    }
+    if (unshared) {
+        NSString *reason = [NSString stringWithFormat:@"the patch could not share %s with the app", unshared + 1];
+        free(addresses);
+        return @{@"ok" : @NO, @"needsRebuild" : @YES, @"error" : reason, @"reason" : reason};
     }
 #else
     // A device patch registers no classes, so a new @objc member of an app class cannot get
@@ -331,6 +353,6 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
         @"ok" : @YES, @"generation" : @(generation), @"replaced" : @(replaced), @"added" : @(added),
         @"sharedAccessors" : @(accessors), @"sharedWitnessTables" : @(witnessTables), @"sharedMetadata" : @(sharedMetadata),
         @"objcReplaced" : @(objcReplaced), @"objcAdded" : @(objcAdded),
-        @"tooSmall" : @(tooSmall), @"dlopenMs" : @(loaded - start), @"patchMs" : @(done - loaded),
+        @"dlopenMs" : @(loaded - start), @"patchMs" : @(done - loaded),
     };
 }
