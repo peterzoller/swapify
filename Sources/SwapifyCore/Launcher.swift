@@ -38,6 +38,10 @@ public struct Launcher: Sendable {
 
     /// Builds for the simulator, for `device`, or with `mac` for macOS.
     public func build(device: Device? = nil, mac: Bool = false) throws -> BuildReport {
+        try workspace.locked { try buildLocked(device: device, mac: mac) }
+    }
+
+    private func buildLocked(device: Device?, mac: Bool) throws -> BuildReport {
         let start = ContinuousClock.now
         let configuration = try workspace.loadConfiguration()
         var session = workspace.loadSession()
@@ -77,6 +81,20 @@ public struct Launcher: Sendable {
     /// With `device`, it installs and launches the device build on that device instead.
     public func launch(udid: String? = nil, deviceSet: String? = nil, device: Device? = nil,
                        mac: Bool = false) throws -> LaunchReport {
+        try workspace.locked { try launchLocked(udid: udid, deviceSet: deviceSet, device: device, mac: mac) }
+    }
+
+    /// Builds, then launches, with no reload of another command in between: such a reload
+    /// would patch the app that still runs with the commands of the new build.
+    public func run(udid: String? = nil, deviceSet: String? = nil, device: Device? = nil,
+                    mac: Bool = false) throws -> (build: BuildReport, launch: LaunchReport) {
+        try workspace.locked {
+            let build = try build(device: device, mac: mac)
+            return (build, try launch(udid: udid, deviceSet: deviceSet, device: device, mac: mac))
+        }
+    }
+
+    private func launchLocked(udid: String?, deviceSet: String?, device: Device?, mac: Bool) throws -> LaunchReport {
         if let device { return try launch(on: device) }
         if mac { return try launchOnMac() }
         var session = workspace.loadSession()

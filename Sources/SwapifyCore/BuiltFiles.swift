@@ -33,7 +33,12 @@ struct BuiltFiles {
             guard FileManager.default.fileExists(atPath: copy.path) else { return nil }
             let list = URL(fileURLWithPath: copy.path + ".SwiftFileList")
             let replaced = try FrontendCommand.replacing(file, with: copy.path, in: command, list: list)
-            guard try Shell.run(FrontendCommand.patchIR(replaced, primary: file, source: copy.path, output: ir)).succeeded
+            // Written under another name first: a compile that is stopped halfway must not
+            // leave a part of a file that later reloads take for the whole.
+            let partial = ir + ".\(getpid()).part"
+            defer { try? FileManager.default.removeItem(atPath: partial) }
+            guard try Shell.run(FrontendCommand.patchIR(replaced, primary: file, source: copy.path, output: partial)).succeeded,
+                  rename(partial, ir) == 0
             else { return nil }
         }
         return IRModule(try String(contentsOfFile: ir, encoding: .utf8))

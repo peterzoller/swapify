@@ -52,6 +52,17 @@ extension Session {
         return nil
     }
 
+    /// The session without `files` as new or changed files. A file the build did not
+    /// compile is remembered once its own compile has passed: a file that never compiles
+    /// with the app's command, such as a test file beside the app's files, would otherwise
+    /// be compiled into every later patch and fail each one.
+    func forgetting(_ files: [String]) -> Session {
+        var session = self
+        for file in files { session.borrowed[file] = nil }
+        session.changed.removeAll(where: files.contains)
+        return session
+    }
+
     /// The files a patch for `files` compiles: those, every file reloaded since the
     /// build, and every new file. Sorted.
     func filesToCompile(for files: [String]) -> [String] {

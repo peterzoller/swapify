@@ -155,8 +155,7 @@ public final class MCPServer {
                 let session = workspace.loadSession()
                 let device = try agent.device.map { try Device.choose(Device.connected(), query: $0.udid) }
                 let mac = session.builtForMac
-                let build = try launcher.build(device: device, mac: mac)
-                let launch = try launcher.launch(udid: session.udid, deviceSet: session.deviceSet, device: device, mac: mac)
+                let (build, launch) = try launcher.run(udid: session.udid, deviceSet: session.deviceSet, device: device, mac: mac)
                 let warmup = launch.warmup.map { $0.status == .live ? "Warm-up reload passed." : $0.summary } ?? ""
                 let notInTarget = BuildReport.notInTargetMessages(build.notInTarget).map { " " + $0 }.joined()
                 return ["content": [text("Built \(URL(fileURLWithPath: build.app).lastPathComponent) in \(build.ms) ms "

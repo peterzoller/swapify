@@ -25,6 +25,10 @@
 - A new `weak` or `unowned` property of a class was put in side storage as if it were a strong one, which crashed when its object went away. It is refused now, as is a new property of a generic class, with that reason (#22).
 - A reload with a new method of a class failed to compile when a file called the method both directly, as `super.added()` does, and through the vtable (#22).
 - A subclass in another file went unnoticed when its declaration ran over several lines, and the reload then went ahead (#22).
+- A Swift file beside the app's files that is not the app's, such as a test file, failed every reload after its own: it borrowed a build command, did not compile with it, and stayed in every later patch, also after `swapify run`. Coding agents edit tests all the time. Such a file is now forgotten when its own compile fails (#26).
+- A file given through a symlink, or in a project under `/tmp` or `/var`, was taken for a new file and compiled twice (#26).
+- Two reloads at once, such as the Claude Code hook and `swapify watch` on the same save, wrote the session over each other, and the one that started first could load its older code last. One reload, build or launch runs at a time now, across processes (#26).
+- A compile of a built file that was stopped halfway left a part of a file, which later reloads compared layouts with (#26).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).

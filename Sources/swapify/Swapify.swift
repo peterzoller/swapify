@@ -109,12 +109,14 @@ extension Swapify {
             let target = device ? try Device.choose(Device.connected(), query: udid) : nil
             if let target, !target.developerMode { throw ValidationError(Launcher.developerModeOff(target)) }
             var build: BuildReport?
-            if !noBuild {
-                Terminal.progress("Building \(configuration.scheme) (Debug, reloadable\(target.map { ", for \($0.name)" } ?? ""))…")
-                build = try launcher.build(device: target, mac: mac)
+            let launch: LaunchReport
+            if noBuild {
+                Terminal.progress(target.map { "Installing and launching on \($0.name)…" } ?? "Launching…")
+                launch = try launcher.launch(udid: device ? nil : udid, deviceSet: deviceSet, device: target, mac: mac)
+            } else {
+                Terminal.progress("Building \(configuration.scheme) (Debug, reloadable\(target.map { ", for \($0.name)" } ?? "")), then launching…")
+                (build, launch) = try launcher.run(udid: device ? nil : udid, deviceSet: deviceSet, device: target, mac: mac)
             }
-            Terminal.progress(target.map { "Installing and launching on \($0.name)…" } ?? "Launching…")
-            let launch = try launcher.launch(udid: device ? nil : udid, deviceSet: deviceSet, device: target, mac: mac)
             if output.json {
                 struct RunReport: Encodable { var build: BuildReport?; var launch: LaunchReport }
                 return try Terminal.json(RunReport(build: build, launch: launch))

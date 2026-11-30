@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What swapify knows about one running app. Stored in `.swapify/session.json`
 /// next to `swapify.json`.
@@ -85,6 +86,45 @@ public struct Workspace: Sendable {
             if directory.path == "/" { return nil }
             directory.deleteLastPathComponent()
         }
+    }
+
+    /// The path of a source file as the build names it: absolute, with symlinks resolved and
+    /// `/private` kept, as the root has it. `file` can be relative to the root, and need
+    /// not exist. Without this, a file given through a symlink, or under `/tmp`, is not the
+    /// file the build compiled, and is taken for a new one.
+    public func sourcePath(_ file: String) -> String {
+        let url = URL(fileURLWithPath: file, relativeTo: root)
+        if FileManager.default.fileExists(atPath: url.path) { return realPath(url.path) }
+        return realPath(url.deletingLastPathComponent().path) + "/" + url.lastPathComponent
+    }
+
+    /// The lock files this process holds, so that a launch can reload while it holds one.
+    private static let held = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    /// Runs `body` while this process holds the project's lock: one reload, build or launch
+    /// at a time, whether it comes from `swapify watch`, the hook, the MCP server or a
+    /// terminal. Two reloads at once would write the session over each other, and the one
+    /// that started first could load its older code last. Waits for the lock, for `timeout`
+    /// seconds at most.
+    public func locked<Value>(timeout: TimeInterval? = nil, _ body: () throws -> Value) throws -> Value {
+        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        let path = stateDirectory.appendingPathComponent("lock").path
+        guard Self.held.withLock({ $0.insert(path).inserted }) else { return try body() }
+        defer { Self.held.withLock { _ = $0.remove(path) } }
+        let fd = open(path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { throw SwapifyError("Cannot open \(path): \(String(cString: strerror(errno)))") }
+        defer { close(fd) }  // which releases the lock
+        let deadline = timeout.map { Date().addingTimeInterval($0) }
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else {
+                throw SwapifyError("Cannot lock \(path): \(String(cString: strerror(errno)))")
+            }
+            if let deadline, Date() > deadline {
+                throw SwapifyError("Another swapify command is working on this project, such as a build. Try again when it is done.")
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return try body()
     }
 
     public var stateDirectory: URL { root.appendingPathComponent(".swapify", isDirectory: true) }

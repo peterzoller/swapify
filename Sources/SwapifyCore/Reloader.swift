@@ -13,9 +13,14 @@ public struct Reloader: Sendable {
     /// build (see ChangedFiles.swift). Without `markChanged`, `files` do not join the
     /// changed set: the warm-up reload of an unchanged file.
     public func reload(files: [String], snapshot: Bool = true, markChanged: Bool = true) throws -> ReloadReport {
+        // One reload at a time: a hook and `swapify watch` can both see the same save.
+        try workspace.locked(timeout: 60) { try reloadLocked(files: files, snapshot: snapshot, markChanged: markChanged) }
+    }
+
+    private func reloadLocked(files: [String], snapshot: Bool, markChanged: Bool) throws -> ReloadReport {
         let start = ContinuousClock.now
         var session = workspace.loadSession()
-        let paths = files.map { URL(fileURLWithPath: $0, relativeTo: workspace.root).standardizedFileURL.path }
+        let paths = files.map(workspace.sourcePath)
         var report = ReloadReport(status: .failed, files: paths)
         if session.builtForMac { report.rebuildCommand = session.runCommand }
         // A run that built for one platform and failed to launch leaves the app of
@@ -26,11 +31,14 @@ public struct Reloader: Sendable {
                              + "Run `swapify run\(builtForDevice ? " --device" : "")` again."]
             return report
         }
-        if let problem = session.recordReload(of: paths, root: workspace.root.standardizedFileURL.path, markChanged: markChanged) {
+        // Files the build did not compile and no reload has compiled yet. They join the
+        // saved session when their own compile passes (see `Session.forgetting`).
+        let candidates = paths.filter { session.commands[$0] == nil && session.borrowed[$0] == nil }
+        if let problem = session.recordReload(of: paths, root: workspace.root.path, markChanged: markChanged) {
             report.errors = [problem]
             return report
         }
-        try workspace.save(session)
+        try workspace.save(session.forgetting(candidates))
         let agent = Agent(workspace: workspace)
 
         // dlopen returns the image it already loaded for a known path, so every
@@ -41,8 +49,8 @@ public struct Reloader: Sendable {
         let sources = try patchSources(paths, session: session, directory: directory)
         report.compiled = sources.map(\.file)
         if session.deviceName != nil {
-            return try reloadOnDevice(sources, session: session, agent: agent.keepingConnection(), directory: directory,
-                                      report: report, snapshot: snapshot, start: start)
+            return try reloadOnDevice(sources, session: session, candidates: candidates, agent: agent.keepingConnection(),
+                                      directory: directory, report: report, snapshot: snapshot, start: start)
         }
 
         // Compile each file with its build command, as the only primary file, in parallel:
@@ -57,8 +65,10 @@ public struct Reloader: Sendable {
         guard failures.isEmpty else {
             report.status = .compileError
             report.errors = Self.compileErrors(failures.map(\.output))
+            try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: report.errors)))
             return report
         }
+        try workspace.save(session)
         report.timings.compile = milliseconds(since: start)
 
         let dylib = directory.appendingPathComponent("patch.dylib").path
@@ -173,6 +183,12 @@ public struct Reloader: Sendable {
         }
     }
 
+    /// The files of `candidates` that have an error of their own in `errors`. A new file
+    /// that fails only for an error in another file is a file of the app all the same.
+    static func failingByThemselves(_ candidates: [String], errors: [String]) -> [String] {
+        candidates.filter { file in errors.contains { $0.hasPrefix(file + ":") } }
+    }
+
     /// The error lines of failed compiles, without repeats, or their whole output.
     static func compileErrors(_ outputs: [String]) -> [String] {
         var seen = Set<String>()
@@ -183,7 +199,7 @@ public struct Reloader: Sendable {
 
     /// A device patch: built and signed on the Mac (DevicePatches), then sent to the
     /// app, which cannot read the Mac's files.
-    private func reloadOnDevice(_ sources: [PatchSource], session: Session, agent: Agent, directory: URL,
+    private func reloadOnDevice(_ sources: [PatchSource], session: Session, candidates: [String], agent: Agent, directory: URL,
                                 report: ReloadReport, snapshot: Bool, start: ContinuousClock.Instant) throws -> ReloadReport {
         var report = report
         report.rebuildCommand = "swapify run --device"
@@ -191,8 +207,10 @@ public struct Reloader: Sendable {
         case .compileError(let errors):
             report.status = .compileError
             report.errors = errors
+            try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: errors)))
             return report
         case .layoutChanged(let type, let reason):
+            try workspace.save(session)
             report.status = .needsRebuild
             report.changedType = Self.demangle(type)
             report.changedKind = Self.kind(type)
@@ -200,6 +218,7 @@ public struct Reloader: Sendable {
             report.errors = ["layout changed"]
             return report
         case .built(let dylib, let compile, let link, let warnings):
+            try workspace.save(session)
             report.timings.compile = compile
             report.timings.link = link
             let sent = ContinuousClock.now

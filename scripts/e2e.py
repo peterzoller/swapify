@@ -219,6 +219,16 @@ try:
     check("ui answers with an empty bar on screen", result["status"] == "live" and "Watched" in shown,
           {"reload": result, "ui": shown})
 
+    # A file beside the app's files that is not the app's, such as a test: it does not
+    # compile with the app's command, and must not fail the reloads after it.
+    stray = os.path.join(example, "Showcase", "StrayTests.swift")
+    open(stray, "w").write("import NoSuchModule\n")
+    first = cli("reload", stray)
+    result = cli("reload", list_view)
+    check("a file that is not the app's does not fail later reloads",
+          first["status"] == "compileError" and result["status"] == "live", {"stray": first, "next": result})
+    os.remove(stray)
+
     # A label of two lines is one command, and the whole label chooses the element.
     edit(list_view, "Text(item.title)", 'Text("Now\\n" + item.title)')
     result = cli("reload", list_view)
@@ -234,8 +244,9 @@ try:
 finally:
     for path, text in originals.items():
         open(path, "w").write(text)
-    if os.path.exists(banner):
-        os.remove(banner)
+    for path in (banner, os.path.join(example, "Showcase", "StrayTests.swift")):
+        if os.path.exists(path):
+            os.remove(path)
 
 print(f"\n{len(failures)} failed" if failures else "\nall passed")
 sys.exit(1 if failures else 0)
