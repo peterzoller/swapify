@@ -2,7 +2,7 @@ import Foundation
 
 /// Stored properties that an edit adds to a class the app was built with. Objects the
 /// app made keep their layout. Each new field lives in side storage attached to the
-/// object (Agent/SideFields.m), and the patch's IR is rewritten to reach it there:
+/// object (Agent/Patch/SideFields.m), and the patch's IR is rewritten to reach it there:
 ///
 /// - Field accesses. Code reaches a stored field of a class with one instruction,
 ///   `getelementptr inbounds %T…C, ptr %object, i32 0, i32 <element>`. The class's

@@ -12,12 +12,13 @@ mkdir -p "$output"
 
 build() {
     sdk=$(xcrun --sdk "$1" --show-sdk-path)
-    xcrun --sdk "$1" clang \
+    # Every .m file under Agent/, in its folders. They all import Agent/Agent.h.
+    find "$root/Agent" -name '*.m' -print0 | xargs -0 xcrun --sdk "$1" clang \
         -target "$2" -isysroot "$sdk" \
         -dynamiclib -fobjc-arc -fvisibility=hidden -O2 -Wall -Werror \
-        -framework "$4" \
+        -framework "$4" -I "$root/Agent" \
         -install_name @rpath/SwapifyAgent.dylib \
-        "$root"/Agent/*.m -o "$3"
+        -o "$3"
     echo "$3"
 }
 

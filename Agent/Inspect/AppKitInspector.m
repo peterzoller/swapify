@@ -1,7 +1,7 @@
 #import "Agent.h"
 #if TARGET_OS_OSX
 
-// AppKit counterpart of Inspector.m: the accessibility tree, taps and snapshots of a
+// AppKit counterpart of UIKitInspector.m: the accessibility tree, taps and snapshots of a
 // macOS app, read in its own process through NSAccessibility. `ui` and `tap` cover every
 // visible window of the app: a sheet, a popover and a second window are windows too.
 // Frames are in points from the top-left corner of the front window, title bar included,

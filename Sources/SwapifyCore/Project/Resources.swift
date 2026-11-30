@@ -47,7 +47,8 @@ public enum Resources {
         let fileManager = FileManager.default
         guard let built = (try? fileManager.attributesOfItem(atPath: product.path))?[.modificationDate] as? Date
         else { return true }
-        let files = (try? fileManager.contentsOfDirectory(atPath: sources.path)) ?? []
+        // Every file under Agent/, in its folders.
+        let files = fileManager.enumerator(atPath: sources.path)?.compactMap { $0 as? String } ?? []
         return files.contains { name in
             let date = (try? fileManager.attributesOfItem(atPath: sources.appendingPathComponent(name).path))?[.modificationDate] as? Date
             return (date ?? .distantFuture) > built

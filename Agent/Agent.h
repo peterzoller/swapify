@@ -19,7 +19,7 @@
 
 double SWPNowMs(void);
 
-// Images.m: symbol tables of loaded Mach-O images.
+// Patch/Images.m: symbol tables of loaded Mach-O images.
 typedef struct {
     const char *name;
     uintptr_t address;
@@ -54,23 +54,23 @@ void SWPSymbolTableFree(SWPSymbolTable *table);
 SWPSymbol *SWPImageThunkAt(const SWPImage *image, uintptr_t address);
 int SWPImageIndex(const char *path, uint32_t first);
 
-// Memory.m: writes into loaded images. Both return NO if nothing could be written.
+// Patch/Memory.m: writes into loaded images. Both return NO if nothing could be written.
 // SWPWriteJump makes the function at `at`, of `size` bytes, jump to `to`: 16 bytes hold a
 // jump to any address, 12 bytes a jump within 4 GB, and a smaller function holds none.
 BOOL SWPWriteJump(uintptr_t at, size_t size, uintptr_t to);
 BOOL SWPWriteWord(uintptr_t at, uint64_t value);
 
-// Layout.m: compares two nominal type descriptors.
+// Patch/Layout.m: compares two nominal type descriptors.
 const char *SWPLayoutDifference(const uint8_t *old, const uint8_t *new);
 
-// Patcher.m: loads patches.
+// Patch/Patcher.m: loads patches.
 void SWPPatcherStart(void);
 // `sideTypes` names the descriptors ($s…Mn) of classes whose layout changes the CLI
-// moved to side storage (SideFields.m); the layout guard skips them.
+// moved to side storage (Patch/SideFields.m); the layout guard skips them.
 NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes);
 int SWPPatcherGeneration(void);
 
-// SwiftUIRefresh.m: re-renders SwiftUI. Main thread only.
+// Refresh/SwiftUIRefresh.m: re-renders SwiftUI. Main thread only.
 BOOL SWPSwiftUILoaded(void);
 BOOL SWPSwiftUIRefreshAvailable(void);
 NSDictionary *SWPSwiftUIRefresh(void);
@@ -78,12 +78,12 @@ NSDictionary *SWPSwiftUIRefresh(void);
 BOOL SWPSwiftUIEnableAccessibility(void);
 #endif
 
-// UIKitRefresh.m, and AppKitRefresh.m on macOS: builds again the views of view
+// Refresh/UIKitRefresh.m, and Refresh/AppKitRefresh.m on macOS: builds again the views of view
 // controllers that the last patch touched. Main thread only.
 void SWPSetPatchedClasses(NSSet<NSString *> *names);
 NSDictionary *SWPRefreshViewControllers(void);
 
-// Inspector.m, and AppKitInspector.m on macOS: accessibility tree, taps and snapshots.
+// Inspect/UIKitInspector.m, and Inspect/AppKitInspector.m on macOS: accessibility tree, taps and snapshots.
 // Main thread only.
 BOOL SWPEnableAccessibility(void);
 NSDictionary *SWPDescribeUI(void);

@@ -85,7 +85,7 @@ On a device, a new `@objc` member of an app class also rejects the patch, becaus
 load-side $s8Showcase9TaskModelCMn /path/to/.swapify/patches/5-9F8E7D6C/patch.dylib
 ```
 
-`load` for a patch that keeps the new stored properties of classes in side storage (Agent/SideFields.m). The CLI rewrote the patch so that existing objects keep their layout, and the layout guard skips the listed type descriptors, separated by commas. The reply is `load`'s.
+`load` for a patch that keeps the new stored properties of classes in side storage (Agent/Patch/SideFields.m). The CLI rewrote the patch so that existing objects keep their layout, and the layout guard skips the listed type descriptors, separated by commas. The reply is `load`'s.
 
 ## refresh
 
@@ -94,7 +94,7 @@ refresh
 {"ok":true,"hosts":6,"ms":4.3,"uikit":{"ok":true,"rebuilt":1,"unloaded":0,"deferred":0,"injected":0,"redrawn":1,"reloadedData":1,"ms":6.6}}
 ```
 
-Runs on the main thread. Invalidates the view graph of every hosting view (`_UIHostingView`, or `NSHostingView` on macOS), then refreshes UIKit for the classes the last patch touched (Agent/UIKitRefresh.m). A macOS agent replies with `appkit` instead of `uikit` (Agent/AppKitRefresh.m), with the same fields except `deferred`:
+Runs on the main thread. Invalidates the view graph of every hosting view (`_UIHostingView`, or `NSHostingView` on macOS), then refreshes UIKit for the classes the last patch touched (Agent/Refresh/UIKitRefresh.m). A macOS agent replies with `appkit` instead of `uikit` (Agent/Refresh/AppKitRefresh.m), with the same fields except `deferred`:
 
 | Field | Meaning |
 |---|---|

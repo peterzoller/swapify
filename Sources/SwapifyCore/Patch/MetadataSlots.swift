@@ -9,7 +9,7 @@ import Foundation
 ///
 /// In a simulator patch, each such reference in a function becomes a load from a slot,
 /// `swapify.meta.<$s…N>`, that holds the patch's own metadata. The agent writes the
-/// app's metadata into every slot whose type the app has (Agent/Patcher.m), and a type
+/// app's metadata into every slot whose type the app has (Agent/Patch/Patcher.m), and a type
 /// new since the build keeps its own. A device patch gets the same from dyld: the binder
 /// binds such references to the app's `$s…N` (PatchBinder).
 enum MetadataSlots {

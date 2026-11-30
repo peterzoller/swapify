@@ -4,7 +4,7 @@ import Foundation
 /// not change a type's stored properties or a class's vtable. The CLI compares the IR
 /// of each file as it was built with the IR of the edit, before anything is linked or
 /// loaded, on every platform. In the simulator and on macOS the agent also compares
-/// the type descriptors of the loaded patch with the app's (Agent/Layout.m): a coarser
+/// the type descriptors of the loaded patch with the app's (Agent/Patch/Layout.m): a coarser
 /// check, for what this one cannot see, such as a file with no copy from the build.
 /// A device patch is bound to the app's descriptors and has none of its own, so there
 /// this guard is the only one.
@@ -71,7 +71,7 @@ enum LayoutGuard {
         var type: String
     }
 
-    /// Compares field records, like Agent/Layout.m: count, then name, `let` or `var`,
+    /// Compares field records, like Agent/Patch/Layout.m: count, then name, `let` or `var`,
     /// and type of each.
     private static func fieldChange(_ original: IRModule, _ edited: IRModule, descriptor: String, kind: Int) -> String? {
         let old = fields(original, descriptor), new = fields(edited, descriptor)

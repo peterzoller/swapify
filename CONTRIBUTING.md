@@ -35,7 +35,7 @@ SWAPIFY_GOLDEN=$PWD/corpus swift test --filter Golden       # the first run reco
 
 ## A new iOS version
 
-The SwiftUI refresh calls exported functions by mangled name (`Agent/SwiftUIRefresh.m`). To check them on a new simulator runtime, attach LLDB to any running SwiftUI app and look the names up:
+The SwiftUI refresh calls exported functions by mangled name (`Agent/Refresh/SwiftUIRefresh.m`). To check them on a new simulator runtime, attach LLDB to any running SwiftUI app and look the names up:
 
 ```sh
 xcrun lldb -p <pid> -o 'image lookup -s "$s7SwiftUI14_UIHostingViewC9viewGraphAA0dF0Cvg"' -o detach
