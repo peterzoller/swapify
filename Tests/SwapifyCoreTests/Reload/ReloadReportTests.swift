@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+@testable import SwapifyCore
+
+@Suite struct ReloadReportTests {
+    @Test func liveSummaryNamesFileTimingAndScreen() {
+        var report = ReloadReport(status: .live, files: ["/p/View.swift"])
+        report.generation = 3
+        report.timings.total = 512
+        report.screenshot = "/s.png"
+        report.visibleText = ["Today", "3 left"]
+        #expect(report.summary == "swapify: View.swift is live in the running app (generation 3, 512 ms). Screenshot: /s.png. Visible text: Today | 3 left")
+    }
+
+    @Test func rebuildSummaryNamesTheTypeAndReason() {
+        var report = ReloadReport(status: .needsRebuild, files: ["/p/Model.swift"])
+        report.changedType = "TaskItem"
+        report.reason = "stored properties changed"
+        #expect(report.summary.contains("The layout of TaskItem changed (stored properties changed)"))
+        #expect(report.summary.contains("swapify run"))
+    }
+
+    @Test func deviceRebuildSummaryNamesTheDeviceCommand() {
+        var report = ReloadReport(status: .needsRebuild, files: ["/p/Model.swift"])
+        report.rebuildCommand = "swapify run --device"
+        #expect(report.summary.hasSuffix("Run `swapify run --device` to rebuild."))
+    }
+
+    @Test func headlineIsOneShortLine() {
+        var live = ReloadReport(status: .live, files: ["/p/View.swift"])
+        live.timings.total = 512
+        #expect(live.headline == "swapify: View.swift live in 512 ms")
+
+        var broken = ReloadReport(status: .compileError, files: ["/p/View.swift"])
+        broken.errors = ["View.swift:3: error: cannot find 'x' in scope"]
+        #expect(broken.headline == "swapify: View.swift does not compile, the app keeps the previous code")
+
+        var rebuild = ReloadReport(status: .needsRebuild, files: ["/p/Model.swift"])
+        rebuild.changedType = "TaskItem"
+        #expect(rebuild.headline == "swapify: Model.swift needs a rebuild, the layout of TaskItem changed")
+    }
+}
