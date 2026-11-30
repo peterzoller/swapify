@@ -94,7 +94,8 @@ public enum Shell {
     }
 
     /// Splits a command line the way a POSIX shell does: single and double
-    /// quotes, and backslash escapes.
+    /// quotes, and backslash escapes. Inside double quotes a backslash escapes only
+    /// `$`, a backtick, `"` and another backslash, and is itself otherwise.
     public static func split(_ line: some StringProtocol) -> [String] {
         var words: [String] = []
         var current = ""
@@ -103,6 +104,7 @@ public enum Shell {
         var escaped = false
         for character in line {
             if escaped {
+                if quote == "\"", !"$`\"\\".contains(character) { current.append("\\") }
                 current.append(character)
                 escaped = false
                 inWord = true

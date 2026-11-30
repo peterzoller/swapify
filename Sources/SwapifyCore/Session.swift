@@ -4,6 +4,28 @@ import os
 /// What swapify knows about one running app. Stored in `.swapify/session.json`
 /// next to `swapify.json`.
 public struct Session: Codable, Sendable {
+    /// Where an app is built for and runs.
+    public enum Platform: String, Codable, Sendable {
+        case simulator, device, mac
+
+        /// The platform of a compile command's `-target` triple, or nil for another one,
+        /// such as watchOS.
+        init?(target: String) {
+            if target.contains("-macos") { self = .mac }
+            else if target.contains("-ios") { self = target.hasSuffix("-simulator") ? .simulator : .device }
+            else { return nil }
+        }
+
+        /// The platform of a compile command, or nil if it does not say.
+        init?(command: [String]) {
+            guard let index = command.firstIndex(of: "-target"), index + 1 < command.count else { return nil }
+            self.init(target: command[index + 1])
+        }
+
+        var runCommand: String { self == .device ? "swapify run --device" : self == .mac ? "swapify run --mac" : "swapify run" }
+        var name: String { self == .device ? "a device" : self == .mac ? "macOS" : "the simulator" }
+    }
+
     public var appPath: String?
     public var bundleID: String?
     public var udid: String?
@@ -27,15 +49,19 @@ public struct Session: Codable, Sendable {
     /// Files reloaded since the last build, in the order of their first reload.
     public var changed: [String] = []
 
+    /// What the last build was for. `commands` and the built copies of the files are its.
+    public var builtFor: Platform?
+    /// Where the app that swapify launched last runs. A run that builds for one platform
+    /// and then fails to launch leaves the app of the other one: the two then differ, and
+    /// the build's commands do not fit the app.
+    public var runningOn: Platform?
+
     public init() {}
 
-    /// The app was built for macOS: its products directory is `Debug`, with no platform suffix.
-    public var builtForMac: Bool { appPath?.contains("/Build/Products/Debug/") == true }
+    public var builtForMac: Bool { builtFor == .mac }
 
     /// The command that builds and launches the app where it runs now.
-    public var runCommand: String {
-        deviceName != nil ? "swapify run --device" : builtForMac ? "swapify run --mac" : "swapify run"
-    }
+    public var runCommand: String { (runningOn ?? builtFor ?? .simulator).runCommand }
 
     /// A random 128-bit token, as 32 hex digits. The system generator is cryptographically
     /// secure on Apple platforms and cannot fail.
@@ -62,6 +88,11 @@ public struct Session: Codable, Sendable {
         commands = try container.decodeIfPresent([String: [String]].self, forKey: .commands) ?? [:]
         borrowed = try container.decodeIfPresent([String: String].self, forKey: .borrowed) ?? [:]
         changed = try container.decodeIfPresent([String].self, forKey: .changed) ?? []
+        // Sessions of 0.2.0 and earlier have no platforms: they told them by the app's path.
+        let products = appPath.map { $0.contains("-iphoneos/") ? Platform.device : $0.contains("/Build/Products/Debug/") ? .mac : .simulator }
+        builtFor = try container.decodeIfPresent(Platform.self, forKey: .builtFor) ?? products
+        runningOn = try container.decodeIfPresent(Platform.self, forKey: .runningOn)
+            ?? (deviceName != nil ? .device : port == 0 ? nil : products)
     }
 }
 
@@ -138,6 +169,22 @@ public struct Workspace: Sendable {
     public var originals: URL { stateDirectory.appendingPathComponent("originals", isDirectory: true) }
     /// Device builds: the symbols the app exports, which patches bind to.
     public var exports: URL { stateDirectory.appendingPathComponent("exports.txt") }
+
+    /// The compile commands of the last builds for `platform`, kept while the session has
+    /// another platform's. A build prints commands only for the files it compiles, so a
+    /// build for a platform that was built before needs the ones it printed then.
+    func rememberedCommands(for platform: Session.Platform) -> [String: [String]] {
+        guard let data = try? Data(contentsOf: commandsFile(platform)) else { return [:] }
+        return (try? JSONDecoder().decode([String: [String]].self, from: data)) ?? [:]
+    }
+
+    func remember(_ commands: [String: [String]], for platform: Session.Platform) throws {
+        try JSONEncoder().encode(commands).write(to: commandsFile(platform), options: .atomic)
+    }
+
+    private func commandsFile(_ platform: Session.Platform) -> URL {
+        stateDirectory.appendingPathComponent("commands-\(platform.rawValue).json")
+    }
 
     public func loadSession() -> Session {
         guard let data = try? Data(contentsOf: sessionFile) else { return Session() }

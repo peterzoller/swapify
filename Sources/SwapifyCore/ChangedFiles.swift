@@ -42,7 +42,7 @@ extension Session {
             guard let source = nearestCompiledFile(to: file, root: root) else {
                 return "\((file as NSString).lastPathComponent) is not part of the running app's build, "
                     + "and no folder above it has a file that is. If it is an app file, add it to the target "
-                    + "and run `swapify run\(deviceName == nil ? "" : " --device")`."
+                    + "and run `\(runCommand)`."
             }
             borrowed[file] = source
         }
@@ -80,13 +80,21 @@ extension Session {
         return (command, inputs)
     }
 
-    /// After a build: the commands it printed, and an empty changed set. A new file
-    /// that the build compiled has its own command now. A deleted file loses its
+    /// After a build for `platform`: the commands it printed, and an empty changed set. A
+    /// new file that the build compiled has its own command now. A deleted file loses its
     /// command, so a file created again with its name borrows a fresh one. Returns the
     /// new files that the build did not compile: they are not in the target.
-    mutating func recordBuild(_ built: [String: [String]]) -> [String] {
-        commands.merge(built) { $1 }
-        commands = commands.filter { FileManager.default.fileExists(atPath: $0.key) }
+    ///
+    /// A build prints commands only for the files it compiles, so the commands of earlier
+    /// builds for the same platform stay. Those of another platform do not compile for
+    /// this one: after a switch, the base is `remembered`, this platform's from before.
+    mutating func recordBuild(_ built: [String: [String]], for platform: Platform = .simulator,
+                              remembered: [String: [String]] = [:]) -> [String] {
+        let base = builtFor == nil || builtFor == platform ? commands : remembered
+        commands = base.merging(built) { $1 }.filter { file, command in
+            FileManager.default.fileExists(atPath: file) && (Platform(command: command) ?? platform) == platform
+        }
+        builtFor = platform
         changed = []
         borrowed = borrowed.filter { commands[$0.key] == nil && FileManager.default.fileExists(atPath: $0.key) }
         return borrowed.keys.sorted()

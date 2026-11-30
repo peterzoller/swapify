@@ -29,6 +29,10 @@
 - A file given through a symlink, or in a project under `/tmp` or `/var`, was taken for a new file and compiled twice (#26).
 - Two reloads at once, such as the Claude Code hook and `swapify watch` on the same save, wrote the session over each other, and the one that started first could load its older code last. One reload, build or launch runs at a time now, across processes (#26).
 - A compile of a built file that was stopped halfway left a part of a file, which later reloads compared layouts with (#26).
+- After a switch between `swapify run`, `--device` and `--mac` in one project, files that the new build did not compile kept the other platform's compile commands, and their reloads failed with "incompatible platform" (#27). Each platform's commands are kept apart now.
+- A run that built for one platform and then failed to launch left the other platform's app running, and reloads tried to load the wrong platform's patches into it (#27). The session records what was built and what runs, and no longer reads either from the app's path.
+- A build's macro plugins, compiled for the Mac, counted as reloadable files of an iOS app. A file in the app and in a widget got the command of whichever target compiled last, and a patch compiled as the widget's module replaced nothing (#27).
+- A scheme that also builds a helper app or a UI test runner could launch that instead of the app, when it was built last (#27).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).

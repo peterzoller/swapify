@@ -71,13 +71,23 @@ public enum Xcode {
 
     /// Source path -> frontend command, for each file the build compiled. A
     /// batch job compiles several primary files with one command.
-    public static func frontendCommands(inBuildLog log: String) -> [String: [String]] {
+    ///
+    /// With `platform`, only the commands for it: a build also compiles macro plugins, for
+    /// the Mac, and can compile a watch app. A file that several targets compile, such as
+    /// one shared with a widget, keeps the command of module `module`, the app's: a patch
+    /// compiled as the widget's module would replace nothing in the app.
+    public static func frontendCommands(inBuildLog log: String, for platform: Session.Platform? = nil,
+                                        preferring module: String? = nil) -> [String: [String]] {
         var commands: [String: [String]] = [:]
         for line in log.split(separator: "\n") where line.contains("swift-frontend -frontend -c ") {
             let arguments = Shell.split(line.drop { $0 == " " })
+            if let platform, let built = Session.Platform(command: arguments), built != platform { continue }
             for (index, argument) in arguments.enumerated()
             where argument == "-primary-file" && index + 1 < arguments.count {
-                commands[arguments[index + 1]] = arguments
+                let file = arguments[index + 1]
+                if let module, let known = commands[file], Session.moduleName(known) == module,
+                   Session.moduleName(arguments) != module { continue }
+                commands[file] = arguments
             }
         }
         return commands
@@ -87,14 +97,23 @@ public enum Xcode {
         log.split(separator: "\n").filter { $0.contains("error:") }.prefix(30).map(String.init)
     }
 
-    /// The most recently built app in the simulator products directory, or the device or macOS one.
-    public static func builtApp(derivedData: URL, device: Bool = false, mac: Bool = false) throws -> (path: URL, bundleID: String) {
+    /// The app the build made, in the simulator products directory, or the device or macOS
+    /// one: the most recently built one that is no test runner and that no other app there
+    /// embeds, as an app embeds its helper or watch app. `module` is its Swift module's name.
+    public static func builtApp(derivedData: URL, device: Bool = false, mac: Bool = false) throws -> (path: URL, bundleID: String, module: String) {
         let products = derivedData.appendingPathComponent(mac ? "Build/Products/Debug"
                                                           : device ? "Build/Products/Debug-iphoneos"
                                                           : "Build/Products/Debug-iphonesimulator")
-        let apps = ((try? FileManager.default.contentsOfDirectory(
+        let all = ((try? FileManager.default.contentsOfDirectory(
             at: products, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .filter { $0.pathExtension == "app" }
+            .filter { $0.pathExtension == "app" && !$0.lastPathComponent.hasSuffix("-Runner.app") }
+        let embedded = all.count < 2 ? [] : all.filter { inner in
+            all.contains { outer in
+                guard outer != inner, let files = FileManager.default.enumerator(atPath: outer.path) else { return false }
+                return files.contains { ($0 as? NSString)?.lastPathComponent == inner.lastPathComponent }
+            }
+        }
+        let apps = all.filter { !embedded.contains($0) }
         let newest = apps.max { a, b in
             let dateA = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             let dateB = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -106,6 +125,9 @@ public enum Xcode {
         guard let bundleID = plist?["CFBundleIdentifier"] as? String else {
             throw SwapifyError("\(app.lastPathComponent) has no CFBundleIdentifier")
         }
-        return (app, bundleID)
+        // The module is named after the product, with what an identifier cannot have as `_`.
+        let executable = plist?["CFBundleExecutable"] as? String ?? app.deletingPathExtension().lastPathComponent
+        let module = String(executable.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })
+        return (app, bundleID, module.first?.isNumber == true ? "_" + module : module)
     }
 }

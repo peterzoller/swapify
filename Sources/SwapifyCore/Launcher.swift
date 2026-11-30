@@ -60,12 +60,15 @@ public struct Launcher: Sendable {
         }
 
         // Commands are printed only for files that compiled in this build.
-        let notInTarget = session.recordBuild(Xcode.frontendCommands(inBuildLog: log))
+        let platform: Session.Platform = device != nil ? .device : mac ? .mac : .simulator
+        let app = try Xcode.builtApp(derivedData: workspace.derivedData, device: device != nil, mac: mac)
+        if let last = session.builtFor, last != platform { try workspace.remember(session.commands, for: last) }
+        let notInTarget = session.recordBuild(Xcode.frontendCommands(inBuildLog: log, for: platform, preferring: app.module),
+                                              for: platform, remembered: workspace.rememberedCommands(for: platform))
         guard !session.commands.isEmpty else {
             throw SwapifyError("The build was up to date, so no compile commands were captured. "
                                + "Delete \(workspace.derivedData.path) and build again.")
         }
-        let app = try Xcode.builtApp(derivedData: workspace.derivedData, device: device != nil, mac: mac)
         try BuiltFiles(workspace: workspace).save(Array(session.commands.keys))
         if device != nil { try DevicePatches(workspace: workspace).prepare(app: app.path) }
         session.appPath = app.path.path
@@ -98,9 +101,9 @@ public struct Launcher: Sendable {
         if let device { return try launch(on: device) }
         if mac { return try launchOnMac() }
         var session = workspace.loadSession()
-        guard let appPath = session.appPath, let bundleID = session.bundleID, !session.builtForMac else {
-            throw SwapifyError(session.builtForMac ? "The last build is for macOS. Run `swapify run` to build for the simulator."
-                               : "Nothing is built yet. Run `swapify run`.")
+        guard let appPath = session.appPath, let bundleID = session.bundleID, session.builtFor == .simulator else {
+            throw SwapifyError(session.builtFor.map { "The last build is for \($0.name). Run `swapify run` to build for the simulator." }
+                               ?? "Nothing is built yet. Run `swapify run`.")
         }
         // The last run was on a device: stop its console, and forget the device.
         Self.stopConsole(session.consolePID)
@@ -119,6 +122,7 @@ public struct Launcher: Sendable {
         session.deviceSet = deviceSet
         session.port = try Agent.freePort()
         session.generation = 0
+        session.runningOn = .simulator
         try workspace.save(session)
         try simulator.launch(bundleID: bundleID, on: device, agent: agentDylib, port: session.port,
                              token: session.token ?? "", console: workspace.consoleLog)
@@ -152,7 +156,7 @@ public struct Launcher: Sendable {
     /// into the app's `tmp/`, and launches the app with it and a new session token.
     private func launch(on device: Device) throws -> LaunchReport {
         var session = workspace.loadSession()
-        guard let appPath = session.appPath, let bundleID = session.bundleID, appPath.contains("-iphoneos/") else {
+        guard let appPath = session.appPath, let bundleID = session.bundleID, session.builtFor == .device else {
             throw SwapifyError("Nothing is built for a device yet. Run `swapify run --device`.")
         }
         guard device.developerMode else { throw SwapifyError(Self.developerModeOff(device)) }
@@ -171,6 +175,7 @@ public struct Launcher: Sendable {
         session.port = try Agent.freePort()
         session.token = Session.newToken()
         session.generation = 0
+        session.runningOn = .device
         session.consolePID = try device.launch(
             bundleID: bundleID,
             environment: ["DYLD_INSERT_LIBRARIES": agentPath, "SWAPIFY_PORT": String(session.port),
@@ -234,6 +239,7 @@ public struct Launcher: Sendable {
         let agentDylib = try Resources.agent(mac: true)
         session.port = try Agent.freePort()
         session.generation = 0
+        session.runningOn = .mac
         try workspace.save(session)
         try? FileManager.default.removeItem(at: workspace.consoleLog)
         let console = workspace.consoleLog.path

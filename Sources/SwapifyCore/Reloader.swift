@@ -25,10 +25,9 @@ public struct Reloader: Sendable {
         if session.builtForMac { report.rebuildCommand = session.runCommand }
         // A run that built for one platform and failed to launch leaves the app of
         // the other platform in the session. Its build commands do not fit that app.
-        let builtForDevice = session.appPath?.contains("-iphoneos/") == true
-        guard builtForDevice == (session.deviceName != nil) else {
-            report.errors = ["The last build is for \(builtForDevice ? "a device" : "the simulator"), but it is not running. "
-                             + "Run `swapify run\(builtForDevice ? " --device" : "")` again."]
+        guard session.builtFor == session.runningOn else {
+            let built = session.builtFor ?? .simulator
+            report.errors = ["The last build is for \(built.name), but it is not running. Run `\(built.runCommand)` again."]
             return report
         }
         // Files the build did not compile and no reload has compiled yet. They join the

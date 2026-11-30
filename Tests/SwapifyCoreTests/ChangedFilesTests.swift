@@ -117,6 +117,33 @@ private struct Project {
         #expect(BuildReport.notInTargetMessages(notInTarget) == ["Row.swift is not in the target; add it in Xcode."])
     }
 
+    /// A build prints commands only for the files it compiles. After a build for another
+    /// platform, the commands of this platform come back from where they were remembered,
+    /// and the other platform's are gone.
+    @Test func aBuildForAnotherPlatformDoesNotKeepTheOldCommands() {
+        let project = Project()
+        defer { project.remove() }
+        let a = project.file("App/A.swift"), b = project.file("App/B.swift")
+        func command(_ file: String, _ target: String) -> [String] { ["swift-frontend", "-primary-file", file, "-target", target] }
+        let simulator = "arm64-apple-ios27.0-simulator", mac = "arm64-apple-macos14.0"
+        var session = Session()
+        _ = session.recordBuild([a: command(a, simulator), b: command(b, simulator)], for: .simulator)
+        let simulatorCommands = session.commands
+
+        // The macOS build compiles A only: B is an iOS file. B must not keep its simulator command.
+        _ = session.recordBuild([a: command(a, mac)], for: .mac)
+        #expect(session.builtFor == .mac)
+        #expect(session.commands == [a: command(a, mac)])
+
+        // Back to the simulator, where nothing changed, so the build prints one command.
+        _ = session.recordBuild([a: command(a, simulator)], for: .simulator, remembered: simulatorCommands)
+        #expect(session.commands == simulatorCommands)
+
+        // The same platform again: what the build did not compile keeps its command.
+        _ = session.recordBuild([:], for: .simulator)
+        #expect(session.commands == simulatorCommands)
+    }
+
     /// An earlier build, maybe for the other platform, compiled a file that is gone now.
     @Test func aBuildDropsTheCommandsOfDeletedFiles() throws {
         let project = Project()
