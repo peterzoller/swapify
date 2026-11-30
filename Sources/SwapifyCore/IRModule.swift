@@ -4,10 +4,10 @@ import Foundation
 /// built from IR: the layout guard reads type descriptors in it, and the binder
 /// rewrites it. Swift's IR has one line per global and alias, and functions from
 /// `define` to `}`.
-struct IRModule {
-    enum Kind { case global, function, other }
+struct IRModule: Sendable {
+    enum Kind: Sendable { case global, function, other }
 
-    struct Entity {
+    struct Entity: Sendable {
         var kind: Kind
         /// The symbol name without `@` and quotes. Nil for other lines.
         var name: String?

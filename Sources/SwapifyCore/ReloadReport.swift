@@ -59,7 +59,7 @@ public struct ReloadReport: Codable, Sendable {
         switch status {
         case .live: return "swapify: \(names) live in \(timings.total) ms"
         case .compileError: return "swapify: \(names) does not compile, the app keeps the previous code"
-        case .needsRebuild: return "swapify: \(names) needs a rebuild, the layout of \(changedType ?? "a type") changed"
+        case .needsRebuild: return "swapify: \(names) needs a rebuild" + (changedType.map { ", the layout of \($0) changed" } ?? "")
         case .failed: return "swapify: \(names) was not applied"
         }
     }
@@ -79,9 +79,11 @@ public struct ReloadReport: Codable, Sendable {
             return "swapify: \(names) does not compile, so the app still runs the previous code.\n"
                 + errors.joined(separator: "\n")
         case .needsRebuild:
-            return "swapify: \(names) was not applied. The layout of \(changedType ?? "a type") changed"
-                + (reason.map { " (\($0))" } ?? "")
-                + ", which a reload cannot patch. The app still runs the previous code. Run `\(rebuildCommand ?? "swapify run")` to rebuild."
+            // With a type, the layout guard refused. Without one, `reason` is the whole story.
+            let why = changedType.map { "The layout of \($0) changed" + (reason.map { " (\($0))" } ?? "") + ", which a reload cannot patch." }
+                ?? reason.map { $0.hasSuffix(".") ? $0 : $0 + "." } ?? "A reload cannot patch this edit."
+            return "swapify: \(names) was not applied. \(why) The app still runs the previous code. "
+                + "Run `\(rebuildCommand ?? "swapify run")` to rebuild."
         case .failed:
             return "swapify: \(names) was not applied. " + errors.joined(separator: " ")
         }

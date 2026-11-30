@@ -13,7 +13,8 @@ import Testing
 /// The corpus is `<name>/patches/<patch>/` and `<name>/originals/`, as `.swapify` has
 /// them. The first run writes a `.golden` file next to each input. Later runs compare.
 /// The metadata slots and side fields have the app's own output to compare with from the
-/// start: `.slots.ll` and `.side.ll`.
+/// start: `.slots.ll` and `.side.ll`. Copy the corpus before the next `swapify run`,
+/// which empties `patches`.
 private let corpus = ProcessInfo.processInfo.environment["SWAPIFY_GOLDEN"]
 
 @Suite(.enabled(if: corpus != nil, "set SWAPIFY_GOLDEN to a corpus of patches"))
@@ -43,7 +44,7 @@ struct GoldenTests {
         }
     }
 
-    /// `3-TaskModel.swift.ll` -> `TaskModel.swift`.
+    /// `3-TaskModel.swift.ll` -> `TaskModel.swift`. Releases to 0.2.0 named it `3-TaskModel.swift.o.ll`.
     private func sourceName(_ file: String) -> String {
         var name = Substring(file)
         if let dash = name.firstIndex(of: "-") { name = name[name.index(after: dash)...] }
@@ -51,16 +52,23 @@ struct GoldenTests {
         return String(name)
     }
 
+    /// The IR of an edit as the compiler wrote it, not one that a rewriter wrote.
+    private func isCompiledIR(_ name: String) -> Bool {
+        name.hasSuffix(".ll") && ![".slots.ll", ".side.ll", ".bound.ll"].contains(where: name.hasSuffix)
+    }
+
     @Test func metadataSlotsBinderAndGuard() throws {
         var differences: [String] = []
         var files = 0
         for (directory, originals) in try patches() where !directory.lastPathComponent.contains("-side-") {
-            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".o.ll") }
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter(isCompiledIR)
             for name in names.sorted() {
                 let path = directory.appendingPathComponent(name).path
                 let ir = try read(path)
                 files += 1
-                try check(MetadataSlots.rewrite(ir), path + ".slots.ll", &differences)
+                // The app's own output: `<file>.slots.ll`, and to 0.2.0 `<file>.o.ll.slots.ll`.
+                let slots = name.hasSuffix(".o.ll") ? path + ".slots.ll" : String(path.dropLast(3)) + ".slots.ll"
+                try check(MetadataSlots.rewrite(ir), slots, &differences)
 
                 let module = IRModule(ir)
                 let exports = Set(module.entities.compactMap(\.name))
@@ -80,11 +88,12 @@ struct GoldenTests {
     @Test func sideFields() throws {
         var differences: [String] = []
         var count = 0
-        for (directory, originals) in try patches() where directory.lastPathComponent.contains("-side-") {
+        for (directory, originals) in try patches() {
             let position = { (stem: String) -> Int in Int(stem.prefix { $0.isNumber }) ?? 0 }
             let names: [String] = try FileManager.default.contentsOfDirectory(atPath: directory.path)
             let stems: [String] = names.filter { $0.hasSuffix(".sil") }.map { String($0.dropLast(4)) }
                 .sorted { position($0) < position($1) }
+            guard !stems.isEmpty else { continue }  // a patch that needed no side fields
             let files = try stems.map { stem -> SideFields.File in
                 let path = directory.appendingPathComponent(stem).path
                 return SideFields.File(original: try originals[sourceName(stem)].map { IRModule(try read($0)) },

@@ -1,11 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// The patch pipeline for an app on a device. A device cannot write code pages, so
-/// a device patch is bound to the app's types by dyld instead of jumping to them:
-/// it is compiled to IR, checked by the layout guard against the file as it was
-/// built, rewritten by PatchBinder, compiled, linked, and signed with the identity
-/// that signed the app. See docs/architecture.md, "On a device".
+/// The second half of a patch for an app on a device. A device cannot write code pages,
+/// so a device patch is bound to the app's types by dyld instead of jumping to them: its
+/// IR (PatchCompiler) is checked by the layout guard, rewritten by PatchBinder, compiled,
+/// linked, and signed with the identity that signed the app. See docs/architecture.md,
+/// "On a device".
 struct DevicePatches {
     let workspace: Workspace
 
@@ -18,74 +18,61 @@ struct DevicePatches {
     }
 
     enum Outcome {
-        /// The signed patch, with milliseconds to compile (IR, guard, binding, objects)
-        /// and to link and sign it.
-        case built(dylib: URL, compile: Int, link: Int, warnings: [String])
+        /// The signed patch, with milliseconds to guard, bind and compile it, and to link
+        /// and sign it.
+        case built(dylib: URL, compile: Int, link: Int)
         case compileError([String])
         /// The layout guard refused: `type` is the `$s…Mn` symbol.
         case layoutChanged(type: String, reason: String)
+        /// The layout of an app file could not be checked, so nothing was built: a device
+        /// app has no second guard.
+        case unchecked(reason: String)
     }
 
     /// Builds one patch from `sources`, into `directory`. The files compile in parallel.
     /// A new file gets no layout guard: the app has none of its types.
     func build(sources: [PatchSource], session: Session, directory: URL) throws -> Outcome {
+        switch try PatchCompiler(workspace: workspace).compile(sources, session: session, directory: directory) {
+        case .failed(let errors): return .compileError(errors)
+        case .compiled(let units): return try build(units, session: session, directory: directory)
+        }
+    }
+
+    /// Guards, binds, links and signs compiled files.
+    func build(_ units: [PatchCompiler.Unit], session: Session, directory: URL) throws -> Outcome {
         let start = ContinuousClock.now
         let exports = PatchBinder.exports(fromDyldInfo: (try? String(contentsOf: workspace.exports, encoding: .utf8)) ?? "")
         guard !exports.isEmpty, let identity = session.signingIdentity else {
             throw SwapifyError("This device build has no record of the app's symbols. Run `swapify run --device`.")
         }
-        let stems = sources.enumerated().map { index, source in
-            directory.appendingPathComponent("\(index)-" + URL(fileURLWithPath: source.file).lastPathComponent).path
+        if let change = PatchCompiler.layoutChange(in: units) { return .layoutChanged(type: change.type, reason: change.reason) }
+        if let file = PatchCompiler.unchecked(units).first {
+            return .unchecked(reason: "The layout of \(URL(fileURLWithPath: file).lastPathComponent) cannot be checked: its copy "
+                              + "from the build is missing or does not compile. It was written while the app was built, or Xcode changed since.")
         }
-        let compiled = try Shell.parallelMap(Array(zip(sources, stems))) { source, stem in try ir(for: source, stem: stem) }
-        let errors = Reloader.compileErrors(compiled.compactMap { if case .compileError(let output) = $0 { output } else { nil } })
-        if !errors.isEmpty { return .compileError(errors) }
-        for case .layoutChanged(let type, let reason) in compiled { return .layoutChanged(type: type, reason: reason) }
-        let modules = compiled.compactMap { if case .ir(let module, _) = $0 { module } else { nil } }
-        let warnings = compiled.compactMap { if case .ir(_, let warning) = $0 { warning } else { nil } }
+        // A type of the app that the patch defines, built in a file that is not in the patch:
+        // it moved here from that file, and its layout as built is not at hand.
+        let checked = Set(units.compactMap(\.original).flatMap(LayoutGuard.definedTypes))
+        for unit in units {
+            if let type = LayoutGuard.definedTypes(unit.module).first(where: { exports.contains($0) && !checked.contains($0) }) {
+                return .layoutChanged(type: type, reason: "it moved from a file that is not in this reload")
+            }
+        }
 
         // The modules bind knowing each other: a new type keeps the definitions that
         // the other files of the patch use, such as its metadata.
-        let declared = modules.reduce(into: Set<String>()) { $0.formUnion($1.declarations) }
-        let paths = try Shell.parallelMap(Array(modules.indices)) { index in
-            try object(from: modules[index], stem: stems[index], command: sources[index].command,
-                       exports: exports, keep: declared)
+        let declared = units.reduce(into: Set<String>()) { $0.formUnion($1.module.declarations) }
+        let paths = try Shell.parallelMap(units) { unit in
+            try object(from: unit.module, stem: unit.stem, command: unit.source.command, exports: exports, keep: declared)
         }
         let compileTime = milliseconds(since: start)
 
         let dylib = directory.appendingPathComponent("patch.dylib")
-        let link = try Shell.run(FrontendCommand.link(sources[0].command, objects: paths, output: dylib.path))
+        let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: paths, output: dylib.path))
         guard link.succeeded else { throw SwapifyError("Linking the patch failed:\n\(link.output)") }
         let sign = try Shell.run(["codesign", "--force", "--sign", identity, dylib.path])
         guard sign.succeeded else { throw SwapifyError("Signing the patch failed:\n\(sign.output)") }
-        return .built(dylib: dylib, compile: compileTime, link: milliseconds(since: start) - compileTime, warnings: warnings)
-    }
-
-    enum Compiled {
-        /// The edit's IR, and a warning if its layout was not checked.
-        case ir(IRModule, warning: String?)
-        /// The compiler output.
-        case compileError(String)
-        case layoutChanged(type: String, reason: String)
-    }
-
-    /// Compiles one source to `<stem>.ll`, and checks its layout against the build.
-    func ir(for source: PatchSource, stem: String) throws -> Compiled {
-        let compile = try Shell.run(FrontendCommand.patchIR(source.command, primary: source.file, output: stem + ".ll"))
-        guard compile.succeeded else { return .compileError(compile.output) }
-        let edited = IRModule(try String(contentsOfFile: stem + ".ll", encoding: .utf8))
-        var warning: String?
-        if !source.isNew {
-            if let before = try BuiltFiles(workspace: workspace).ir(of: source.file, command: source.command) {
-                if let change = LayoutGuard.change(from: before, to: edited) {
-                    return .layoutChanged(type: change.type, reason: change.reason)
-                }
-            } else {
-                warning = "The layout of \(URL(fileURLWithPath: source.file).lastPathComponent) was not checked: "
-                    + "its copy from the build no longer compiles."
-            }
-        }
-        return .ir(edited, warning: warning)
+        return .built(dylib: dylib, compile: compileTime, link: milliseconds(since: start) - compileTime)
     }
 
     /// Binds one module to the app's exports, keeping the definitions in `keep`, and

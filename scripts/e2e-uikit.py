@@ -71,6 +71,10 @@ try:
          "    override func viewWillDisappear(_ animated: Bool) {\n        super.viewWillDisappear(animated)\n"
          "        observers -= 1\n    }\n\n"
          "    override func viewDidLoad() {")
+    # A subclass of a SwiftUI class in the same file. Its descriptor has a relative pointer
+    # where other classes have a size, which is not a layout change.
+    open(badge, "a").write("\nimport SwiftUI\n\nfinal class BadgeHost: UIHostingController<Text> {\n"
+                           "    override func viewDidLoad() {\n        super.viewDidLoad()\n    }\n}\n")
     # A view that updates itself after a reload, as InjectionIII's views do.
     edit(badge, "    private func update() {",
          "    @objc func injected() {\n        label.text = \"Injected: \\(count)\"\n    }\n\n    private func update() {")

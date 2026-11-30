@@ -6,6 +6,11 @@
 
 - The agent in a simulator or macOS app took commands from any process on the Mac, and from any web page: a browser sends a cross-origin `POST` to `127.0.0.1` without asking, and the agent skipped the lines it did not know and ran the rest. Such a request could load a library into the app or write a PNG over any file the app can write (#16). Every connection must now start with the token of the launch, as on an iPhone, and anything else closes it. The wire protocol is version 2.
 
+### Changed
+
+- The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
+- The guard compares a file with the module as it was built, not as it is now. Before, it gave up when the built file no longer compiled against the edited project, for example after a type moved to a new file, and a device then loaded the patch unchecked with a warning (#21). On a device, a file that cannot be checked is no longer loaded.
+
 ### Fixed
 
 - In the simulator and on macOS, reloaded code got its own copy of a static or global with a constant initial value, such as `static var count = 0`: it read 0 again, and what it wrote was lost to the rest of the app. The accessor of such a variable is 12 bytes, and the agent left every accessor under 16 bytes alone, without a word (#24). It now redirects them too, and rejects a patch that it cannot bind to the app.
@@ -33,6 +38,10 @@
 - A run that built for one platform and then failed to launch left the other platform's app running, and reloads tried to load the wrong platform's patches into it (#27). The session records what was built and what runs, and no longer reads either from the app's path.
 - A build's macro plugins, compiled for the Mac, counted as reloadable files of an iOS app. A file in the app and in a widget got the command of whichever target compiled last, and a patch compiled as the widget's module replaced nothing (#27).
 - A scheme that also builds a helper app or a UI test runner could launch that instead of the app, when it was built last (#27).
+- In the simulator and on macOS, a file with a subclass of `UIHostingController`, or of another class of a library built for library evolution, could not be reloaded: the check in the app took a pointer in the class's descriptor for a changed size, and said "stored properties changed" for any edit (#21).
+- In the simulator and on macOS, two methods of a class in another order, a method with another signature, and a property whose type changed to one with the same name in another type or module were not seen as layout changes (#21).
+- A type that moved to a new file and changed its layout in the same edit was not guarded on a device (#21).
+- A file written while the app was building got a copy "as built" of the text that the build may not have compiled (#21).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).
@@ -57,11 +66,21 @@
 - `tap` selects a table or collection view cell, and taps controls that do not respond to accessibility activation, such as a navigation bar's back button.
 - Examples/Notes, a UIKit app built in code, and its end-to-end test, `scripts/e2e-uikit.py`. `make e2e` runs it after the SwiftUI one.
 
+### Changed
+
+- The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
+- The guard compares a file with the module as it was built, not as it is now. Before, it gave up when the built file no longer compiled against the edited project, for example after a type moved to a new file, and a device then loaded the patch unchecked with a warning (#21). On a device, a file that cannot be checked is no longer loaded.
+
 ### Fixed
 
 - In an app without SwiftUI, `refresh` failed with "SwiftUI refresh symbols not found", and `ping` reported `swiftUIRefresh: false`.
 
 ## 0.1.3 (2026-11-27)
+
+### Changed
+
+- The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
+- The guard compares a file with the module as it was built, not as it is now. Before, it gave up when the built file no longer compiled against the edited project, for example after a type moved to a new file, and a device then loaded the patch unchecked with a warning (#21). On a device, a file that cannot be checked is no longer loaded.
 
 ### Fixed
 
@@ -77,11 +96,21 @@
 
 - In the simulator, a stored property added to a class the app was built with reloads instead of asking for a rebuild, for final and non-final classes, `@Observable` ones too. Objects the app already made keep their layout: the new property lives beside each object, starts at its initial value, and is released with the object. It moves into the object at the next build. A method added to or removed from a non-final class reloads too. Structs, enums, removed, renamed or retyped properties, `@Published` properties, and every layout change on an iPhone still need a rebuild. The reload says which properties live beside their objects (`sideFields`), and a refusal names the kind of the type whose layout changed (`changedKind`).
 
+### Changed
+
+- The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
+- The guard compares a file with the module as it was built, not as it is now. Before, it gave up when the built file no longer compiled against the edited project, for example after a type moved to a new file, and a device then loaded the patch unchecked with a warning (#21). On a device, a file that cannot be checked is no longer loaded.
+
 ### Fixed
 
 - A class whose superclass changed passed the layout guard when its field count and vtable size stayed the same. It now needs a rebuild.
 
 ## 0.1.1 (2026-11-26)
+
+### Changed
+
+- The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
+- The guard compares a file with the module as it was built, not as it is now. Before, it gave up when the built file no longer compiled against the edited project, for example after a type moved to a new file, and a device then loaded the patch unchecked with a warning (#21). On a device, a file that cannot be checked is no longer loaded.
 
 ### Fixed
 

@@ -1,11 +1,13 @@
 import Foundation
 
-/// The layout guard for device patches. New code runs on objects with the app's
-/// layout, so an edit must not change a type's stored properties or a class's
-/// vtable. On the simulator the agent compares type descriptors in memory
-/// (Agent/Layout.m). A device patch is bound to the app's descriptors and has none
-/// of its own, so the CLI compares the IR of the file as it was built with the IR
-/// of the edit, before anything is sent to the phone.
+/// The layout guard. New code runs on objects with the app's layout, so an edit must
+/// not change a type's stored properties or a class's vtable. The CLI compares the IR
+/// of each file as it was built with the IR of the edit, before anything is linked or
+/// loaded, on every platform. In the simulator and on macOS the agent also compares
+/// the type descriptors of the loaded patch with the app's (Agent/Layout.m): a coarser
+/// check, for what this one cannot see, such as a file with no copy from the build.
+/// A device patch is bound to the app's descriptors and has none of its own, so there
+/// this guard is the only one.
 enum LayoutGuard {
     struct Change: Equatable {
         /// The nominal type descriptor symbol, `$s…Mn`.
@@ -16,22 +18,40 @@ enum LayoutGuard {
     /// The first type defined in both modules whose layout differs. Types new in
     /// the edit, and types it removed, are fine.
     static func change(from original: IRModule, to edited: IRModule) -> Change? {
-        for entity in original.entities where entity.kind == .global {
-            guard let name = entity.name, name.hasPrefix("$s"), name.hasSuffix("Mn"),
-                  let new = edited[name], let kind = kind(entity.text), let newKind = Self.kind(new.text)
-            else { continue }
-            if kind != newKind { return Change(type: name, reason: "kind of type changed") }
-            let fields = String(name.dropLast(2)) + "MF"
-            if let reason = fieldChange(original, edited, descriptor: fields, kind: kind) {
-                return Change(type: name, reason: reason)
-            }
-            if canonical(original, name) != canonical(edited, name) {
-                let reason = kind == classKind ? "methods added or removed"
-                    : kind == enumKind ? "cases changed" : "stored properties changed"
-                return Change(type: name, reason: reason)
+        change(from: [original], to: [edited])
+    }
+
+    /// The same for the files of one patch: `originals` as built, `edited` now. A type is
+    /// compared wherever the edit defines it, so one that moved to another file is too.
+    static func change(from originals: [IRModule], to edited: [IRModule]) -> Change? {
+        for original in originals {
+            for entity in original.entities where entity.kind == .global {
+                guard let name = entity.name, name.hasPrefix("$s"), name.hasSuffix("Mn"), let kind = kind(entity.text),
+                      let module = edited.first(where: { $0[name].flatMap { Self.kind($0.text) } != nil }),
+                      let newKind = module[name].flatMap({ Self.kind($0.text) })
+                else { continue }
+                if kind != newKind { return Change(type: name, reason: "kind of type changed") }
+                let fields = String(name.dropLast(2)) + "MF"
+                if let reason = fieldChange(original, module, descriptor: fields, kind: kind) {
+                    return Change(type: name, reason: reason)
+                }
+                if canonical(original, name) != canonical(module, name) {
+                    let reason = kind == classKind ? "methods added or removed"
+                        : kind == enumKind ? "cases changed" : "stored properties changed"
+                    return Change(type: name, reason: reason)
+                }
             }
         }
         return nil
+    }
+
+    /// The nominal type descriptors (`$s…Mn`) that `module` defines.
+    static func definedTypes(_ module: IRModule) -> [String] {
+        module.entities.compactMap { entity in
+            guard entity.kind == .global, let name = entity.name, name.hasPrefix("$s"), name.hasSuffix("Mn"),
+                  kind(entity.text) != nil else { return nil }
+            return name
+        }
     }
 
     static let classKind = 16, structKind = 17, enumKind = 18

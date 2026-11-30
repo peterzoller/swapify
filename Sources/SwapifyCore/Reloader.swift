@@ -22,7 +22,7 @@ public struct Reloader: Sendable {
         var session = workspace.loadSession()
         let paths = files.map(workspace.sourcePath)
         var report = ReloadReport(status: .failed, files: paths)
-        if session.builtForMac { report.rebuildCommand = session.runCommand }
+        if session.runCommand != Session.Platform.simulator.runCommand { report.rebuildCommand = session.runCommand }
         // A run that built for one platform and failed to launch leaves the app of
         // the other platform in the session. Its build commands do not fit that app.
         guard session.builtFor == session.runningOn else {
@@ -38,7 +38,7 @@ public struct Reloader: Sendable {
             return report
         }
         try workspace.save(session.forgetting(candidates))
-        let agent = Agent(workspace: workspace)
+        let agent = Agent(workspace: workspace).keepingConnection()
 
         // dlopen returns the image it already loaded for a known path, so every
         // attempt, failed ones too, gets a new directory.
@@ -47,64 +47,79 @@ public struct Reloader: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let sources = try patchSources(paths, session: session, directory: directory)
         report.compiled = sources.map(\.file)
-        if session.deviceName != nil {
-            return try reloadOnDevice(sources, session: session, candidates: candidates, agent: agent.keepingConnection(),
-                                      directory: directory, report: report, snapshot: snapshot, start: start)
-        }
 
-        // Compile each file with its build command, as the only primary file, in parallel:
-        // to IR, which gets metadata slots (MetadataSlots), then to an object.
-        let objects = sources.enumerated().map { index, source in
-            directory.appendingPathComponent("\(index)-\(URL(fileURLWithPath: source.file).lastPathComponent).o").path
-        }
-        let results = try Shell.parallelMap(Array(zip(sources, objects))) { source, object in
-            try compileObject(source, object: object)
-        }
-        let failures = results.filter { !$0.succeeded }
-        guard failures.isEmpty else {
+        // Each file with its build command, as the only primary file, in parallel, to IR.
+        let units: [PatchCompiler.Unit]
+        switch try PatchCompiler(workspace: workspace).compile(sources, session: session, directory: directory) {
+        case .failed(let errors):
             report.status = .compileError
-            report.errors = Self.compileErrors(failures.map(\.output))
-            try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: report.errors)))
+            report.errors = errors
+            try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: errors)))
             return report
+        case .compiled(let compiled):
+            units = compiled
         }
         try workspace.save(session)
         report.timings.compile = milliseconds(since: start)
+        if session.runningOn == .device {
+            return try reloadOnDevice(units, session: session, agent: agent, directory: directory, report: report,
+                                      snapshot: snapshot, start: start)
+        }
+
+        // The layout guard, before anything is linked or loaded: a patch that the app must
+        // not run never gets into it. A class's change goes to side storage if it can.
+        if let change = PatchCompiler.layoutChange(in: units) {
+            report.status = .needsRebuild
+            report.changedType = Self.demangle(change.type)
+            report.changedKind = Self.kind(change.type)
+            report.reason = change.reason
+            report.errors = ["layout changed"]
+            guard report.changedKind == "class" else { return report }
+            return try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: report,
+                                            generation: generation, snapshot: snapshot, start: start)
+        }
+
+        // To objects: the IR gets metadata slots (MetadataSlots), and clang compiles it.
+        let objects = try Shell.parallelMap(units) { unit in
+            try MetadataSlots.rewrite(unit.ir).write(toFile: unit.stem + ".slots.ll", atomically: false, encoding: .utf8)
+            return try Shell.run(FrontendCommand.compileIR(unit.source.command, ir: unit.stem + ".slots.ll", output: unit.stem + ".o"))
+        }
+        if let failure = objects.first(where: { !$0.succeeded }) {
+            report.errors = ["Compiling the patch failed:", failure.output]
+            return report
+        }
+        report.timings.compile = milliseconds(since: start)
 
         let dylib = directory.appendingPathComponent("patch.dylib").path
-        let link = try Shell.run(FrontendCommand.link(sources[0].command, objects: objects, output: dylib))
+        let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".o" }, output: dylib))
         guard link.succeeded else {
             report.errors = ["Linking the patch failed:", link.output]
             return report
         }
         report.timings.link = milliseconds(since: start) - report.timings.compile
         let applied = try apply(dylib, agent: agent, report: report, generation: generation, snapshot: snapshot, start: start)
+        // The agent's guard refused what this one could not check: a file with no copy from the build.
         guard applied.status == .needsRebuild, applied.changedKind == "class" else { return applied }
-        return try reloadWithSideFields(sources, session: session, agent: agent, refused: applied,
+        return try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: applied,
                                         generation: generation, snapshot: snapshot, start: start)
     }
 
-    /// A patch the agent refused for a layout change, built again with the new stored
-    /// properties of classes in side storage (SideFields). Returns `refused` unchanged,
-    /// or with a more precise reason, when the side route cannot keep objects valid either.
-    private func reloadWithSideFields(_ sources: [PatchSource], session: Session, agent: Agent, refused: ReloadReport,
-                                      generation: Int, snapshot: Bool, start: ContinuousClock.Instant) throws -> ReloadReport {
+    /// A patch that changes the layout of a class, built with the new stored properties of
+    /// classes in side storage (SideFields). Returns `refused` unchanged, or with a more
+    /// precise reason, when the side route cannot keep objects valid either.
+    private func reloadWithSideFields(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL,
+                                      refused: ReloadReport, generation: Int, snapshot: Bool,
+                                      start: ContinuousClock.Instant) throws -> ReloadReport {
         var report = refused
         let sideStart = ContinuousClock.now
-        let directory = workspace.patches.appendingPathComponent("\(generation)-side-\(UUID().uuidString.prefix(8))")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let stems = sources.enumerated().map { index, source in
-            directory.appendingPathComponent("\(index)-\(URL(fileURLWithPath: source.file).lastPathComponent)").path
+        // The edit's SIL names the class and member of each vtable call.
+        let compiled = try Shell.parallelMap(units) { unit in
+            try Shell.run(FrontendCommand.patchSIL(unit.source.command, primary: unit.source.file, output: unit.stem + ".sil")).succeeded
         }
-        let built = BuiltFiles(workspace: workspace)
-        let files = try Shell.parallelMap(Array(zip(sources, stems))) { source, stem -> SideFields.File? in
-            guard try Shell.run(FrontendCommand.patchIR(source.command, primary: source.file, output: stem + ".ll")).succeeded,
-                  try Shell.run(FrontendCommand.patchSIL(source.command, primary: source.file, output: stem + ".sil")).succeeded
-            else { return nil }
-            return SideFields.File(original: source.isNew ? nil : try built.ir(of: source.file, command: source.command),
-                                   ir: try String(contentsOfFile: stem + ".ll", encoding: .utf8),
-                                   sil: try String(contentsOfFile: stem + ".sil", encoding: .utf8))
-        }.compactMap { $0 }
-        guard files.count == sources.count else { return refused }
+        guard compiled.allSatisfy({ $0 }) else { return refused }
+        let files = try units.map { unit in
+            SideFields.File(original: unit.original, ir: unit.ir, sil: try String(contentsOfFile: unit.stem + ".sil", encoding: .utf8))
+        }
 
         switch SideFields.rewrite(files) {
         case .refused(let type, let reason):
@@ -117,30 +132,30 @@ public struct Reloader: Sendable {
         case .rewritten(let texts, let types, let fields):
             let classes = types.map { Self.demangle($0).split(separator: ".").last.map(String.init) ?? $0 }
             if let name = SideFields.subclassElsewhere(of: classes, sources: Array(session.commands.keys),
-                                                       patched: Set(sources.map(\.file))) {
+                                                       patched: Set(units.map(\.source.file))) {
                 report.changedType = name
                 report.reason = "a class in another file subclasses \(name)"
                 return report
             }
-            let objects = try Shell.parallelMap(Array(zip(texts, stems).enumerated())) { index, pair in
-                let (text, stem) = pair
-                try MetadataSlots.rewrite(text).write(toFile: stem + ".side.ll", atomically: false, encoding: .utf8)
-                return try Shell.run(FrontendCommand.compileIR(sources[index].command, ir: stem + ".side.ll", output: stem + ".o"))
+            let objects = try Shell.parallelMap(Array(zip(texts, units))) { text, unit in
+                try MetadataSlots.rewrite(text).write(toFile: unit.stem + ".side.ll", atomically: false, encoding: .utf8)
+                return try Shell.run(FrontendCommand.compileIR(unit.source.command, ir: unit.stem + ".side.ll", output: unit.stem + ".side.o"))
             }
             if let failure = objects.first(where: { !$0.succeeded }) {
                 report.status = .failed
                 report.errors = ["Compiling the side-field patch failed:", failure.output]
                 return report
             }
-            report.timings.compile = milliseconds(since: sideStart)
-            let dylib = directory.appendingPathComponent("patch.dylib").path
-            let link = try Shell.run(FrontendCommand.link(sources[0].command, objects: stems.map { $0 + ".o" }, output: dylib))
+            report.timings.compile += milliseconds(since: sideStart)
+            // Another path than a patch that was loaded and refused: dlopen knows that one.
+            let dylib = directory.appendingPathComponent("side.dylib").path
+            let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".side.o" }, output: dylib))
             guard link.succeeded else {
                 report.status = .failed
                 report.errors = ["Linking the side-field patch failed:", link.output]
                 return report
             }
-            report.timings.link = milliseconds(since: sideStart) - report.timings.compile
+            report.timings.link = milliseconds(since: start) - report.timings.compile
             report.status = .failed  // until the agent loads it
             report.changedType = nil
             report.changedKind = nil
@@ -155,18 +170,6 @@ public struct Reloader: Sendable {
             if applied.status != .live { applied.sideFields = nil }  // another type changed too, such as a struct
             return applied
         }
-    }
-
-    /// A simulator patch object: the file's IR with metadata slots, compiled by clang.
-    /// Returns the frontend's result, whose output has the compiler errors.
-    private func compileObject(_ source: PatchSource, object: String) throws -> ProcessResult {
-        let ir = object + ".ll"
-        let frontend = try Shell.run(FrontendCommand.patchIR(source.command, primary: source.file, output: ir))
-        guard frontend.succeeded else { return frontend }
-        try MetadataSlots.rewrite(try String(contentsOfFile: ir, encoding: .utf8))
-            .write(toFile: ir + ".slots.ll", atomically: false, encoding: .utf8)
-        let clang = try Shell.run(FrontendCommand.compileIR(source.command, ir: ir + ".slots.ll", output: object))
-        return clang.succeeded ? frontend : clang
     }
 
     /// The compiles of a patch for `paths`: every file changed since the build, each
@@ -196,29 +199,30 @@ public struct Reloader: Sendable {
         return errors.isEmpty ? outputs : errors
     }
 
-    /// A device patch: built and signed on the Mac (DevicePatches), then sent to the
-    /// app, which cannot read the Mac's files.
-    private func reloadOnDevice(_ sources: [PatchSource], session: Session, candidates: [String], agent: Agent, directory: URL,
+    /// A device patch: guarded, built and signed on the Mac (DevicePatches), then sent to
+    /// the app, which cannot read the Mac's files.
+    private func reloadOnDevice(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL,
                                 report: ReloadReport, snapshot: Bool, start: ContinuousClock.Instant) throws -> ReloadReport {
         var report = report
-        report.rebuildCommand = "swapify run --device"
-        switch try DevicePatches(workspace: workspace).build(sources: sources, session: session, directory: directory) {
+        switch try DevicePatches(workspace: workspace).build(units, session: session, directory: directory) {
         case .compileError(let errors):
             report.status = .compileError
             report.errors = errors
-            try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: errors)))
             return report
         case .layoutChanged(let type, let reason):
-            try workspace.save(session)
             report.status = .needsRebuild
             report.changedType = Self.demangle(type)
             report.changedKind = Self.kind(type)
             report.reason = reason
             report.errors = ["layout changed"]
             return report
-        case .built(let dylib, let compile, let link, let warnings):
-            try workspace.save(session)
-            report.timings.compile = compile
+        case .unchecked(let reason):
+            report.status = .needsRebuild
+            report.reason = reason
+            report.errors = [reason]
+            return report
+        case .built(let dylib, let compile, let link):
+            report.timings.compile += compile
             report.timings.link = link
             let sent = ContinuousClock.now
             let bytes = try Data(contentsOf: dylib)
@@ -228,10 +232,8 @@ public struct Reloader: Sendable {
                 return report
             }
             report.timings.transfer = milliseconds(since: sent)
-            var applied = try apply(path, agent: agent, report: report, generation: session.generation + 1,
-                                    snapshot: snapshot, start: start)
-            applied.errors += warnings
-            return applied
+            return try apply(path, agent: agent, report: report, generation: session.generation + 1,
+                             snapshot: snapshot, start: start)
         }
     }
 

@@ -43,6 +43,7 @@ public struct Launcher: Sendable {
 
     private func buildLocked(device: Device?, mac: Bool) throws -> BuildReport {
         let start = ContinuousClock.now
+        let started = Date()
         let configuration = try workspace.loadConfiguration()
         var session = workspace.loadSession()
         try FileManager.default.createDirectory(at: workspace.stateDirectory, withIntermediateDirectories: true)
@@ -69,7 +70,7 @@ public struct Launcher: Sendable {
             throw SwapifyError("The build was up to date, so no compile commands were captured. "
                                + "Delete \(workspace.derivedData.path) and build again.")
         }
-        try BuiltFiles(workspace: workspace).save(Array(session.commands.keys))
+        try BuiltFiles(workspace: workspace).save(Array(session.commands.keys), builtSince: started)
         if device != nil { try DevicePatches(workspace: workspace).prepare(app: app.path) }
         session.appPath = app.path.path
         session.bundleID = app.bundleID
