@@ -37,12 +37,13 @@ static size_t mangledLength(const uint8_t *name) {
     return (size_t)(p - name);
 }
 
-// One field of one object. `ready` once its first value is stored.
+// One field of one object. `ready` once its first value is stored, by the thread `maker`.
 @interface SWPSideBox : NSObject {
 @public
     void *storage;
     const void *type;
     BOOL ready;
+    pthread_t maker;
 }
 @end
 
@@ -85,14 +86,25 @@ __attribute__((visibility("default"))) void *SWPSideField(void *object, const ch
     *fresh = false;
     if (!box) {
         const void *type = typeByName()(typeName, mangledLength((const uint8_t *)typeName), context, NULL);
+        if (!type) {  // the CLI refuses the fields whose types need more than a name: see SideFields.swift
+            SWP_LOG("the type of the new property %s was not found\n", key);
+            abort();
+        }
         const SWPValueWitnesses *w = witnesses(type);
         box = [SWPSideBox new];
         box->type = type;
+        box->maker = pthread_self();
         if (posix_memalign(&box->storage, MAX((size_t)(w->flags & 0xFF) + 1, 16), MAX(w->size, 1)) != 0) abort();
         box->ready = initializing != 0;
         objc_setAssociatedObject(target, stable, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         *fresh = !initializing;
     } else {
+        if (!box->ready && pthread_equal(box->maker, pthread_self())) {
+            // This thread is computing the first value, and that computation reads the
+            // property. Waiting would wait for itself.
+            SWP_LOG("the initial value of the new property %s reads the property itself\n", key);
+            abort();
+        }
         while (!box->ready) pthread_cond_wait(&stored, &lock);
     }
     void *storage = box->storage;
