@@ -49,16 +49,61 @@ enum SideFields {
 
     /// A class of `classes` that a file other than `patched` declares a subclass of:
     /// such a subclass's own vtable slots move too, and its metadata is not in the patch.
-    /// A text search, so a false match only costs a rebuild.
+    /// A text search, so a false match only costs a rebuild. A class header can run over
+    /// several lines, up to its `{`: generic parameters, or the superclass on its own line.
     static func subclassElsewhere(of classes: [String], sources: [String], patched: Set<String>) -> String? {
         for file in sources where !patched.contains(file) {
             guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { continue }
             for name in classes {
-                let pattern = "class\\s+\\w+[^{\\n]*:\\s*([\\w.]+\\.)?\(NSRegularExpression.escapedPattern(for: name))\\b"
+                let pattern = "class\\s+\\w+[^{]*:\\s*([\\w.]+\\.)?\(NSRegularExpression.escapedPattern(for: name))\\b"
                 if text.range(of: pattern, options: .regularExpression) != nil { return name }
             }
         }
         return nil
+    }
+
+    /// A property as the SIL of its file declares it.
+    struct DeclaredProperty: Equatable {
+        var name: String
+        /// The type as written: `Tag`, `[Tag]`.
+        var type: String
+        /// For a property with an init accessor: the stored property it initializes
+        /// (`@storageRestrictions(initializes: _tag)`), as @Observable gives each property.
+        var initializes: String?
+    }
+
+    /// The properties in the declaration of class `name`, by its last component, at the top
+    /// of a file's SIL:
+    ///
+    ///     final class Store {
+    ///       @_hasStorage @_hasInitialValue private final var _tag: Tag { get set }
+    ///       @_hasInitialValue dynamic final var tag: Tag {
+    ///         @storageRestrictions(initializes: _tag) init(initialValue)
+    static func declaredProperties(_ sil: String, class name: String) -> [DeclaredProperty] {
+        let bare = name.split(separator: ".").last.map(String.init) ?? name
+        var properties: [DeclaredProperty] = []
+        var indent: Int?  // of the class's first line, while inside its declaration
+        for line in sil.split(separator: "\n", omittingEmptySubsequences: false) {
+            let text = line.drop { $0 == " " }
+            let depth = line.count - text.count
+            guard let outer = indent else {
+                if line.hasPrefix("sil ") { break }  // the declarations come before the functions
+                if text.hasSuffix("{"), let found = text.range(of: "class \(bare)"),
+                   let next = text[found.upperBound...].first, " :<{".contains(next) { indent = depth }
+                continue
+            }
+            if text == "}", depth == outer { break }
+            if depth == outer + 4, text.hasPrefix("@storageRestrictions(initializes: "), !properties.isEmpty {
+                properties[properties.count - 1].initializes = String(text.dropFirst("@storageRestrictions(initializes: ".count).prefix { $0 != ")" })
+            }
+            guard depth == outer + 2, let keyword = text.range(of: "var "),
+                  keyword.lowerBound == text.startIndex || text[text.index(before: keyword.lowerBound)] == " ",
+                  let colon = text[keyword.upperBound...].range(of: ": ") else { continue }
+            let type = text[colon.upperBound...]
+            let end = type.range(of: " {", options: .backwards)?.lowerBound ?? type.endIndex
+            properties.append(DeclaredProperty(name: String(text[keyword.upperBound..<colon.lowerBound]), type: String(type[..<end])))
+        }
+        return properties
     }
 
     struct Refusal: Error {
@@ -208,6 +253,16 @@ private struct Rewriter {
 
     static func llvmType(_ mangled: String) -> String { "%T" + mangled.dropFirst(2) }
 
+    /// Class `mangled` has generic parameters: bit 7 of the flags, the first word of its
+    /// descriptor. Its fields can depend on a parameter, and code reaches those through the
+    /// metadata of each instance's type, which the rewrite does not cover.
+    func isGeneric(_ mangled: String) -> Bool {
+        guard let text = edited.lazy.compactMap({ $0[mangled + "Mn"]?.text }).first,
+              let flags = IRModule.elements(of: text)?.first.flatMap({ Int($0.split(separator: " ").last ?? "") })
+        else { return false }
+        return flags & 0x80 != 0
+    }
+
     /// Struct element index of each stored field: element 0 is the object header (or the
     /// Objective-C superclass), `[N x i8]` is padding.
     static func fieldElements(_ body: String) -> [Int] {
@@ -246,6 +301,7 @@ private struct Rewriter {
         guard let file = definingFile(mangled), let original = files[file].original else {
             throw refuse("its file is not in the patch")
         }
+        if isGeneric(mangled) { throw refuse("it is a generic class") }
         let module = edited[file]
         guard let newBody = after[llvm], let oldBody = before[llvm],
               let newOwn = Self.ownFields(module, mangled), let oldOwn = Self.ownFields(original, mangled)
@@ -296,6 +352,12 @@ private struct Rewriter {
                 guard let old = oldIndex[field.name] else { throw refuse("property '\(field.name)' moved past a resilient one") }
                 result[ownElements[position]] = .element(old)
             } else {
+                // `symbolic _____SgXw 3App4NodeC`: the mangled type, then what it refers to. A weak
+                // or unowned reference is not a value of its type: the runtime keeps it its own way.
+                let type = field.type.dropFirst("symbolic ".count).prefix { $0 != " " }
+                if ["Xw", "Xo", "Xu"].contains(where: type.hasSuffix) {
+                    throw refuse("new property '\(field.name)' is weak or unowned")
+                }
                 let key = "\(mangled).\(field.name)"
                 sideFields[key] = SideField(owner: mangled, name: field.name, type: field.type)
                 result[ownElements[position]] = .side(key)
@@ -459,6 +521,9 @@ private struct Rewriter {
             if new.contains(where: { old[$0.key] != $0.value }) { moved[table.mangled] = (old, new) }
         }
         guard !moved.isEmpty else { return [] }
+        if let generic = moved.keys.sorted().first(where: isGeneric) {
+            throw SideFields.Refusal(type: generic + "Mn", reason: "it is a generic class")
+        }
         let movedNames = Set(tables.filter { moved[$0.value.mangled] != nil }.keys)
 
         for index in texts.indices {
@@ -466,6 +531,7 @@ private struct Rewriter {
             var lines = texts[index].components(separatedBy: "\n")
             var function: String?, sites: [(gep: Int, load: Int, slot: Int)] = [], isas = Set<Substring>()
             var declared = Set<String>()
+            let known = edited[index].declarations  // a second `declare` of a name is an error
             for (number, line) in lines.enumerated() {
                 if line.hasPrefix("define ") {
                     function = IRModule.names(in: line).first
@@ -490,13 +556,13 @@ private struct Rewriter {
                                 }
                                 let result = lines[site.load].prefix { $0 != "=" }.dropLast()
                                 lines[site.load] = "\(result) = getelementptr i8, ptr @\"\(implementation)\", i64 0"
-                                if edited[index][implementation] == nil { declared.insert(implementation) }
+                                if edited[index][implementation] == nil, !known.contains(implementation) { declared.insert(implementation) }
                             }
                         }
                     }
                     function = nil
                 } else if function != nil {
-                    let parts = line.split(separator: " ")
+                    let parts = line.split(separator: " ").filter { $0 != "nuw" && $0 != "nusw" }
                     // %isa = load ptr, ptr %object, align 8
                     if parts.count == 8, parts[1] == "=", parts[2] == "load", parts[3] == "ptr,", parts[4] == "ptr",
                        parts[6] == "align", parts[7] == "8" {
@@ -533,9 +599,11 @@ private struct Rewriter {
     /// it in the other files that call it.
     mutating func addHelpers() throws {
         var defined = Set<String>()
+        let names = Dictionary(vtables().map { ($0.value.mangled, $0.key) }, uniquingKeysWith: { first, _ in first })
         for (key, field) in sideFields.sorted(by: { $0.key < $1.key }) {
             guard let file = definingFile(field.owner) else { continue }
-            let (text, backs) = try helper(key: key, field: field, in: texts[file])
+            let declared = names[field.owner].map { SideFields.declaredProperties(files[file].sil, class: $0) } ?? []
+            let (text, backs) = try helper(key: key, field: field, in: texts[file], declared: declared)
             texts[file] += text
             if let backs { reportedNames[key] = backs }
             defined.insert(key)
@@ -554,7 +622,7 @@ private struct Rewriter {
     /// The helper that returns the address of a side field, storing its initial value
     /// there on first use.
     /// Also returns the property a macro's backing field (`_count`) backs, if it took that property's initial value.
-    func helper(key: String, field: SideField, in text: String) throws -> (String, backs: String?) {
+    func helper(key: String, field: SideField, in text: String, declared: [SideFields.DeclaredProperty] = []) throws -> (String, backs: String?) {
         let refuse = { (reason: String) in SideFields.Refusal(type: field.owner + "Mn", reason: reason) }
         // A property's initial value: `<owner><length><name>[private discriminator]<type>vpfi`.
         func initialValue(_ name: String) -> (returns: String, symbol: String, parameters: String, type: String)? {
@@ -572,12 +640,18 @@ private struct Rewriter {
             return nil
         }
         // Backing storage made by a macro (@Observable's `_count`) has no initial value of its
-        // own; it takes its property's, if that has the same type.
+        // own; it takes its property's, if that has the same type. The SIL says both: the
+        // property's init accessor names the storage it initializes, and each has its type as
+        // written. The mangled types are compared too, which finds standard library types.
         var initial = initialValue(field.name), backs: String?
-        if initial == nil, field.name.hasPrefix("_"), let backed = initialValue(String(field.name.dropFirst())),
-           field.type == "symbolic " + backed.type {
-            initial = backed
-            backs = String(field.name.dropFirst())
+        if initial == nil, field.name.hasPrefix("_") {
+            let name = String(field.name.dropFirst())
+            let storage = declared.first { $0.name == field.name }, property = declared.first { $0.name == name }
+            let backed = storage != nil && property?.initializes == field.name && property?.type == storage?.type
+            if let value = initialValue(name), backed || field.type == "symbolic " + value.type {
+                initial = value
+                backs = name
+            }
         }
         guard let initial else { throw refuse("new property '\(field.name)' has no initial value") }
         guard !initial.parameters.contains("sret"), initial.parameters.isEmpty else {

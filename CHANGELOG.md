@@ -21,6 +21,10 @@
 - A view whose class name only contains `NSHostingView` or `_UIHostingView` was taken for a SwiftUI hosting view, and a frame that is not a number failed the whole `ui` reply (#25).
 - Reloaded code got the patch's own copy of a type, a second type to SwiftUI and to `==`, in two more places: a static method of a protocol extension called on a private or fixed-layout type, and a type chosen by a condition, `flag ? A.self : B.self` (#23).
 - A device patch kept its own metadata for a type whose `$s…N` alias has a linkage word, and the IR parser trapped on a few malformed inputs (#23).
+- A new stored property of an `@Observable` class needed a rebuild unless its type was a standard library type: `var tag = Tag()` or `var tags: [Tag] = []` was refused (#22).
+- A new `weak` or `unowned` property of a class was put in side storage as if it were a strong one, which crashed when its object went away. It is refused now, as is a new property of a generic class, with that reason (#22).
+- A reload with a new method of a class failed to compile when a file called the method both directly, as `super.added()` does, and through the vtable (#22).
+- A subclass in another file went unnoticed when its declaration ran over several lines, and the reload then went ahead (#22).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).

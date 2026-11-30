@@ -228,6 +228,89 @@ struct SideFieldsTests {
         #expect(result.outcome == .refused(type: "$s3App3BoxCMn", reason: "property 'a' changed type"))
     }
 
+    /// @Observable gives `var tag = Tag(…)` the storage `_tag`, which has no initial value of
+    /// its own. The storage takes the property's, for a type of the app's too.
+    @Test func anObservableClassGetsAPropertyOfAnAppType() throws {
+        let built = "import Observation\n\nstruct Tag {\n    var name: String\n}\n\n@Observable final class Store {\n    var a = 1\n}\n"
+        let edited = built.replacingOccurrences(of: "    var a = 1\n", with: "    var a = 1\n    var tag = Tag(name: \"new\")\n    var tags: [Tag] = []\n")
+        let result = try rewrite(built: ["Store.swift": built], edited: ["Store.swift": edited])
+        guard case .rewritten(_, _, let fields) = result.outcome else { Issue.record("\(result.outcome)"); return }
+        #expect(fields == ["$s3App5StoreC.tag", "$s3App5StoreC.tags"])
+    }
+
+    @Test func readsThePropertiesThatSILDeclares() {
+        let sil = """
+            sil_stage canonical
+
+            final class Other {
+              @_hasStorage var tag: Int { get set }
+            }
+
+            @Observable final class Store {
+              @_hasStorage @_hasInitialValue private final var _tag: Tag { get set }
+              @_hasInitialValue dynamic final var tag: Tag {
+                @storageRestrictions(initializes: _tag) init(initialValue)
+                get
+                set
+              }
+              @_hasStorage @_hasInitialValue private final let _$observationRegistrar: ObservationRegistrar { get }
+              dynamic init()
+            }
+
+            sil hidden @f : $@convention(thin) () -> () {
+            """
+        typealias Property = SideFields.DeclaredProperty
+        #expect(SideFields.declaredProperties(sil, class: "App.Store") == [
+            Property(name: "_tag", type: "Tag", initializes: nil), Property(name: "tag", type: "Tag", initializes: "_tag"),
+        ])
+    }
+
+    @Test func aGenericClassIsRefused() throws {
+        let built = "class Box<T> {\n    var a = 1\n    init() {}\n}\n"
+        let result = try rewrite(built: ["Box.swift": built],
+                                 edited: ["Box.swift": built.replacingOccurrences(of: "    var a = 1\n", with: "    var a = 1\n    var plain = 0\n")])
+        #expect(result.outcome == .refused(type: "$s3App3BoxCMn", reason: "it is a generic class"))
+    }
+
+    @Test func aWeakPropertyIsRefused() throws {
+        let built = "final class Node {\n    var a = 1\n    init() {}\n}\n"
+        let result = try rewrite(built: ["Node.swift": built],
+                                 edited: ["Node.swift": built.replacingOccurrences(of: "    var a = 1\n", with: "    var a = 1\n    weak var parent: Node? = nil\n")])
+        #expect(result.outcome == .refused(type: "$s3App4NodeCMn", reason: "new property 'parent' is weak or unowned"))
+    }
+
+    /// A type of no size, such as an empty struct, has no place in the class's struct type,
+    /// so the rewrite cannot tell where its accesses are. It is refused, not stored as `void`.
+    @Test func aPropertyOfNoSizeIsRefused() throws {
+        let built = "struct Marker {}\n\nfinal class Holder {\n    var a = 1\n    init() {}\n}\n"
+        let result = try rewrite(built: ["Holder.swift": built],
+                                 edited: ["Holder.swift": built.replacingOccurrences(of: "    var a = 1\n", with: "    var a = 1\n    var marker = Marker()\n")])
+        guard case .refused(let type, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
+        #expect(type == "$s3App6HolderCMn")
+    }
+
+    /// `super.added()` names the new method directly, so the file declares it already. The
+    /// vtable call beside it becomes a direct call too, and must not declare it a second time.
+    @Test func aNewMethodCalledDirectlyAndThroughTheVtableIsDeclaredOnce() throws {
+        let base = "class Counter {\n    var a = 1\n    init() {}\n    func value() -> Int { a }\n}\n"
+        let sub = "final class Sub: Counter {\n    override func value() -> Int { super.value() + 1 }\n}\n"
+        let result = try rewrite(
+            built: ["Counter.swift": base, "Sub.swift": sub],
+            edited: ["Counter.swift": base.replacingOccurrences(of: "    func value() -> Int { a }\n", with: "    func value() -> Int { a }\n    func added() -> Int { 2 }\n"),
+                     "Sub.swift": sub.replacingOccurrences(of: "super.value() + 1", with: "super.value() + super.added()")
+                         + "func use(_ counter: Counter) -> Int { counter.added() }\n"])
+        guard case .rewritten = result.outcome else { Issue.record("\(result.outcome)"); return }
+        let ir = try #require(result.ir["Sub.swift"])
+        #expect(ir.components(separatedBy: "\n").filter { $0.hasPrefix("declare ") && $0.contains("@\"$s3App7CounterC5addedSiyF\"(") }.count == 1)
+    }
+
+    @Test func findsASubclassWhoseHeaderRunsOverSeveralLines() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let other = root.appendingPathComponent("Wide.swift").path
+        try "final class Fancy<\n    Value: Equatable\n>:\n    Counter {}\n".write(toFile: other, atomically: true, encoding: .utf8)
+        #expect(SideFields.subclassElsewhere(of: ["Counter"], sources: [other], patched: []) == "Counter")
+    }
+
     @Test func findsASubclassInAnotherFile() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let other = root.appendingPathComponent("Other.swift").path
