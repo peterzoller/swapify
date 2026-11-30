@@ -18,7 +18,10 @@
 // A view controller is touched when its class or a superclass is in the patch, or when
 // a view in its tree is. The view controller object stays, so its properties, its place
 // in the navigation stack and the app's data are kept. A class that implements
-// `@objc func injected()` gets that call instead, as with InjectionIII. Views of patched
+// `@objc func injected()` gets that call instead, as with InjectionIII: a view
+// controller that has it is not rebuilt, and a view that has it does not have its view
+// controller rebuilt. A hosting controller keeps its view: SwiftUI redraws it
+// (SwiftUIRefresh.m), and a new hosting view would start with new @State. Views of patched
 // classes get setNeedsLayout and setNeedsDisplay, and table and collection views whose
 // data source or delegate is patched reload their data. See docs/architecture.md.
 
@@ -37,6 +40,17 @@ static BOOL isContainer(UIViewController *vc) {
     return [vc isKindOfClass:UINavigationController.class] || [vc isKindOfClass:UITabBarController.class] ||
            [vc isKindOfClass:UISplitViewController.class] || [vc isKindOfClass:UIPageViewController.class];
 }
+
+// UIHostingController<Content>, or a subclass of one: "_TtGC7SwiftUI19UIHostingController…".
+static BOOL hostsSwiftUI(UIViewController *vc) {
+    static const char name[] = "_TtGC7SwiftUI19UIHostingController";
+    for (Class c = object_getClass(vc); c; c = class_getSuperclass(c))
+        if (strncmp(class_getName(c), name, sizeof name - 1) == 0) return YES;
+    return NO;
+}
+
+// A view controller whose view is not built again.
+static BOOL keepsView(UIViewController *vc) { return isContainer(vc) || hostsSwiftUI(vc); }
 
 static BOOL callInjected(id object) {
     SEL injected = NSSelectorFromString(@"injected");
@@ -107,6 +121,10 @@ static BOOL rebuild(UIViewController *vc) {
     UIViewAutoresizing mask = old.autoresizingMask;
     BOOL autoresizing = old.translatesAutoresizingMaskIntoConstraints;
 
+    // The view leaves the screen and comes back: what viewWillAppear started, such as an
+    // observer or a timer, stops first, or each reload would start one more.
+    [vc viewWillDisappear:NO];
+    [vc viewDidDisappear:NO];
     vc.view = nil;
     [vc loadViewIfNeeded];
     UIView *fresh = vc.view;
@@ -150,16 +168,19 @@ NSDictionary *SWPRefreshViewControllers(void) {
     for (UIWindow *window in windows())
         walkViews(window, ^(UIView *view) {
             if (!touched(object_getClass(view))) return;
-            if (callInjected(view)) injected++;
+            if (callInjected(view)) {  // the view updated itself, so its screen stays as it is
+                injected++;
+                return;
+            }
             UIViewController *vc = owner(view);
             if (vc) [targets addObject:vc];
         });
 
     for (UIViewController *vc in targets) {
-        if (isContainer(vc)) continue;
+        if (keepsView(vc)) continue;
         BOOL inside = NO;  // a touched parent builds its children again
         for (UIViewController *p = vc.parentViewController; p && !inside; p = p.parentViewController)
-            inside = [targets containsObject:p] && !isContainer(p);
+            inside = [targets containsObject:p] && !keepsView(p);
         if (inside) continue;
         if (callInjected(vc)) {
             injected++;

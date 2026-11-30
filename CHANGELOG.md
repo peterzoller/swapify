@@ -14,6 +14,11 @@
 - After about 500 reloads the agent refused more with "too many patches" (#20).
 - A patch now takes effect on the app's main thread, between two of its events, with a memory barrier before old code can reach it. Before, the agent's own thread wrote it while the main thread ran (#18).
 - A rejected patch leaked its symbol tables, and every image's tables held memory for all of its symbols (#19, #28).
+- A view that implements `injected()` got the call, and then its view controller built the screen again anyway, which threw the view away (#25).
+- A rebuilt UIKit or AppKit screen got `viewWillAppear` and `viewDidAppear` again without the disappear calls first, so an observer or timer started in `viewWillAppear` doubled at each reload (#25).
+- A reload of a file with a `UIHostingController` or `NSHostingController` subclass built its view again, which reset the `@State` of its SwiftUI views (#25).
+- On macOS, `tap` on a button in a table row selected the row and did not press the button. `ui` and `tap` saw the front window only: now every visible window of the app (#25).
+- A view whose class name only contains `NSHostingView` or `_UIHostingView` was taken for a SwiftUI hosting view, and a frame that is not a number failed the whole `ui` reply (#25).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).

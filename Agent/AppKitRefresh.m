@@ -17,8 +17,11 @@
 // A view controller is touched when its class or a superclass is in the patch, or when
 // a view in its tree is. The view controller object stays, so its properties and the
 // app's data are kept. Split, tab and page view controllers are not rebuilt, because they
-// own their children's views. A class that implements `@objc func injected()` gets that
-// call instead. Views of patched classes lay out and draw again, and table, outline and
+// own their children's views, and neither is a hosting controller: SwiftUI redraws it, and
+// a new hosting view would start with new @State. A class that implements
+// `@objc func injected()` gets that call instead: a view controller that has it is not
+// rebuilt, and a view that has it does not have its view controller rebuilt.
+// Views of patched classes lay out and draw again, and table, outline and
 // collection views whose data source or delegate is patched reload their data.
 
 static NSSet<NSString *> *patched;  // class_getName of each class the last patch touched
@@ -35,6 +38,17 @@ static BOOL isContainer(NSViewController *vc) {
     return [vc isKindOfClass:NSSplitViewController.class] || [vc isKindOfClass:NSTabViewController.class] ||
            [vc isKindOfClass:NSPageController.class];
 }
+
+// NSHostingController<Content>, or a subclass of one: "_TtGC7SwiftUI19NSHostingController…".
+static BOOL hostsSwiftUI(NSViewController *vc) {
+    static const char name[] = "_TtGC7SwiftUI19NSHostingController";
+    for (Class c = object_getClass(vc); c; c = class_getSuperclass(c))
+        if (strncmp(class_getName(c), name, sizeof name - 1) == 0) return YES;
+    return NO;
+}
+
+// A view controller whose view is not built again.
+static BOOL keepsView(NSViewController *vc) { return isContainer(vc) || hostsSwiftUI(vc); }
 
 static BOOL callInjected(id object) {
     SEL injected = NSSelectorFromString(@"injected");
@@ -88,6 +102,8 @@ static BOOL rebuildPane(NSViewController *vc, NSSplitViewController *split) {
     NSMutableArray<NSNumber *> *dividers = [NSMutableArray array];
     for (NSView *pane in view.arrangedSubviews)
         [dividers addObject:@(view.vertical ? NSMaxX(pane.frame) : NSMaxY(pane.frame))];
+    [vc viewWillDisappear];  // as in `rebuild`
+    [vc viewDidDisappear];
     [split removeSplitViewItem:item];
     releaseChildren(vc);
     [vc setValue:nil forKey:@"view"];
@@ -118,6 +134,10 @@ static BOOL rebuild(NSViewController *vc) {
     NSAutoresizingMaskOptions mask = old.autoresizingMask;
     BOOL autoresizing = old.translatesAutoresizingMaskIntoConstraints;
 
+    // The view leaves the window and comes back: what viewWillAppear started, such as an
+    // observer or a timer, stops first, or each reload would start one more.
+    [vc viewWillDisappear];
+    [vc viewDidDisappear];
     [vc setValue:nil forKey:@"view"];  // NSViewController.view accepts nil, and loads again on the next read
     [vc loadViewIfNeeded];
     NSView *fresh = vc.view;
@@ -167,16 +187,19 @@ NSDictionary *SWPRefreshViewControllers(void) {
         if (window.contentView)
             walkViews(window.contentView, ^(NSView *view) {
                 if (!touched(object_getClass(view))) return;
-                if (callInjected(view)) injected++;
+                if (callInjected(view)) {  // the view updated itself, so its screen stays as it is
+                    injected++;
+                    return;
+                }
                 NSViewController *vc = owner(view);
                 if (vc) [targets addObject:vc];
             });
 
     for (NSViewController *vc in targets) {
-        if (isContainer(vc)) continue;
+        if (keepsView(vc)) continue;
         BOOL inside = NO;  // a touched parent builds its children again
         for (NSViewController *p = vc.parentViewController; p && !inside; p = p.parentViewController)
-            inside = [targets containsObject:p] && !isContainer(p);
+            inside = [targets containsObject:p] && !keepsView(p);
         if (inside) continue;
         if (callInjected(vc)) {
             injected++;

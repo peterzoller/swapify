@@ -63,8 +63,26 @@ try:
     edit(detail, "final class DetailViewController: UIViewController {",
          "enum Screens {\n@objc(NotesDetailScreen) final class DetailViewController: UIViewController {")
     open(detail, "a").write("}\ntypealias DetailViewController = Screens.DetailViewController\n")
+    # It counts what viewWillAppear starts and viewWillDisappear stops, such as an observer.
+    edit(detail, "    override func viewDidLoad() {",
+         "    private var observers = 0\n\n"
+         "    override func viewWillAppear(_ animated: Bool) {\n        super.viewWillAppear(animated)\n"
+         "        observers += 1\n        title = \"Observers: \\(observers)\"\n    }\n\n"
+         "    override func viewWillDisappear(_ animated: Bool) {\n        super.viewWillDisappear(animated)\n"
+         "        observers -= 1\n    }\n\n"
+         "    override func viewDidLoad() {")
+    # A view that updates itself after a reload, as InjectionIII's views do.
+    edit(badge, "    private func update() {",
+         "    @objc func injected() {\n        label.text = \"Injected: \\(count)\"\n    }\n\n    private func update() {")
     run = cli("run", *sys.argv[1:])
     check("build, launch and warm-up", run.get("launch", {}).get("warmup", {}).get("status") == "live", run)
+
+    # Only the view's file is in this patch. The view sets its own text, and its screen is
+    # not built again: a new badge would show "Count: 0".
+    edit(badge, '"Injected: \\(count)"', '"Reloaded: \\(count)"')
+    result = cli("reload", badge)
+    check("a view with injected() updates itself, and its screen stays",
+          result["status"] == "live" and "Reloaded: 0" in result.get("visibleText", []), result)
 
     # An override that UIKit calls through the Objective-C runtime.
     edit(listing, 'title = "Notes"', 'title = "Inbox"')
@@ -93,6 +111,7 @@ try:
     check("a pushed screen reloads in place",
           tapped and result["status"] == "live" and "Note: Buy milk" in shown and "• Call the bank" not in shown,
           {"tapped": tapped, "reload": result})
+    check("a rebuilt screen disappears before it appears again", "Observers: 1" in shown, shown)
     tap("BackButton")  # UIKit's identifier; the label is the previous title, or "Back"
     time.sleep(1)  # the pop animates
 

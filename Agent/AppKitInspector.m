@@ -2,8 +2,10 @@
 #if TARGET_OS_OSX
 
 // AppKit counterpart of Inspector.m: the accessibility tree, taps and snapshots of a
-// macOS app, read in its own process through NSAccessibility. Frames are in points from
-// the top-left corner of the window, title bar included, as in the snapshot.
+// macOS app, read in its own process through NSAccessibility. `ui` and `tap` cover every
+// visible window of the app: a sheet, a popover and a second window are windows too.
+// Frames are in points from the top-left corner of the front window, title bar included,
+// as in the snapshot, which shows that window.
 
 // AppKit answers in-process. SwiftUI does once each hosting view has accessibility on,
 // which every call checks, because a rebuilt view controller can bring a new hosting view.
@@ -64,8 +66,9 @@ static NSDictionary *traitsByRole(void) {
 static BOOL isElement(id node) {
     if (![node respondsToSelector:@selector(accessibilityRole)] || !traitsByRole()[[node accessibilityRole]]) return NO;
     if ([node respondsToSelector:@selector(isAccessibilityHidden)] && [node isAccessibilityHidden]) return NO;
-    NSRect frame = [node accessibilityFrame];
-    return isfinite(frame.origin.x) && frame.size.width > 0 && frame.size.height > 0;
+    NSRect frame = [node accessibilityFrame];  // JSON has no infinity
+    return isfinite(frame.origin.x) && isfinite(frame.origin.y) && isfinite(frame.size.width) &&
+           isfinite(frame.size.height) && frame.size.width > 0 && frame.size.height > 0;
 }
 
 // A table reaches its cells through its rows and through its columns, so each node is
@@ -111,10 +114,10 @@ static NSDictionary *describe(id element, NSWindow *window) {
 }
 
 NSDictionary *SWPDescribeUI(void) {
-    NSWindow *window = visibleWindows().firstObject;
-    if (!window) return @{@"ok" : @YES, @"elements" : @[]};
+    NSArray<NSWindow *> *windows = visibleWindows();
     NSMutableArray *list = [NSMutableArray array];
-    for (id element in visibleElements(window)) [list addObject:describe(element, window)];
+    for (NSWindow *window in windows)
+        for (id element in visibleElements(window)) [list addObject:describe(element, windows.firstObject)];
     // Tree order can lag behind the screen, so sort top to bottom, left to right.
     [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         NSArray *fa = a[@"frame"], *fb = b[@"frame"];
@@ -124,48 +127,55 @@ NSDictionary *SWPDescribeUI(void) {
     return @{@"ok" : @YES, @"elements" : list};
 }
 
+// NSButton presses and still returns NO, so a press of an enabled element counts.
+static BOOL press(id target) {
+    if (![target respondsToSelector:@selector(accessibilityPerformPress)] ||
+        ([target respondsToSelector:@selector(isAccessibilityEnabled)] && ![target isAccessibilityEnabled]))
+        return NO;
+    [target accessibilityPerformPress];
+    return YES;
+}
+
 // Presses the element whose label or identifier equals `query`, else the first whose
-// label contains it. A view in a table row selects the row, as a click selects it.
+// label contains it, in the app's windows from front to back. A button or link is
+// pressed, also when it is in a table row. Another view in a table row selects the row,
+// as a click selects it.
 NSDictionary *SWPTap(NSString *query) {
-    NSWindow *window = visibleWindows().firstObject;
-    NSArray *elements = window ? visibleElements(window) : @[];
+    NSArray<NSWindow *> *windows = visibleWindows();
     id target = nil;
-    for (id element in elements) {
-        NSString *identifier = [element respondsToSelector:@selector(accessibilityIdentifier)]
-            ? [element accessibilityIdentifier] : nil;
-        if ([label(element) isEqualToString:query] || [identifier isEqualToString:query]) {
-            target = element;
-            break;
-        }
-    }
-    if (!target)
-        for (id element in elements)
-            if ([label(element) containsString:query]) {
-                target = element;
-                break;
+    NSWindow *window = nil;
+    for (int exact = 1; exact >= 0 && !target; exact--)
+        for (NSWindow *candidate in windows) {
+            for (id element in visibleElements(candidate)) {
+                NSString *identifier = [element respondsToSelector:@selector(accessibilityIdentifier)]
+                    ? [element accessibilityIdentifier] : nil;
+                if (exact ? [label(element) isEqualToString:query] || [identifier isEqualToString:query]
+                          : [label(element) containsString:query]) {
+                    target = element;
+                    window = candidate;
+                    break;
+                }
             }
+            if (target) break;
+        }
     if (!target) return @{@"ok" : @NO, @"error" : @"no visible element with that label or identifier"};
-    BOOL done = NO;
+    NSString *trait = traitsByRole()[[target accessibilityRole]];
+    BOOL done = ([trait isEqualToString:@"button"] || [trait isEqualToString:@"link"]) && press(target);
     // A view in a table or outline row selects its row, which posts the selection
     // notification as a click does. Cells answer through mock accessibility elements, so
     // the row is found through the views.
-    NSView *under = viewUnder(target, window);
+    NSView *under = done ? nil : viewUnder(target, window);
     for (NSView *view = under.superview; view && !done; view = view.superview)
-            if ([view isKindOfClass:NSTableView.class]) {
-                NSTableView *table = (NSTableView *)view;
-                NSInteger row = [table rowForView:under];
-                if (row >= 0) {
-                    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
-                    done = YES;
-                }
+        if ([view isKindOfClass:NSTableView.class]) {
+            NSTableView *table = (NSTableView *)view;
+            NSInteger row = [table rowForView:under];
+            if (row >= 0) {
+                [table selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)row] byExtendingSelection:NO];
+                done = YES;
             }
-    // NSButton presses and still returns NO, so a press of an enabled element counts.
-    if (!done && [target respondsToSelector:@selector(accessibilityPerformPress)] &&
-        (![target respondsToSelector:@selector(isAccessibilityEnabled)] || [target isAccessibilityEnabled])) {
-        [target accessibilityPerformPress];
-        done = YES;
-    }
-    return @{@"ok" : @(done), @"element" : describe(target, window)};
+        }
+    done = done || press(target);
+    return @{@"ok" : @(done), @"element" : describe(target, windows.firstObject)};
 }
 
 // The app's frontmost visible window, rendered from its view tree at `scale`.
@@ -183,6 +193,7 @@ NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
     [view displayIfNeeded];
     [view cacheDisplayInRect:bounds toBitmapImageRep:bitmap];
     NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (!png) return @{@"ok" : @NO, @"error" : @"cannot render the window"};  // a window of no size
     NSArray *size = @[ @(bitmap.pixelsWide), @(bitmap.pixelsHigh) ];
     if (!path) return @{@"ok" : @YES, @"png" : [png base64EncodedStringWithOptions:0], @"ms" : @(SWPNowMs() - start), @"size" : size};
     if (![png writeToFile:path atomically:YES]) return @{@"ok" : @NO, @"error" : @"cannot write the PNG file"};

@@ -133,7 +133,7 @@ A warm reload of a SwiftUI view file in the simulator takes about 512 ms: 230 ms
 
 - Apple silicon Macs and Debug builds only.
 - The SwiftUI redraw calls functions by their mangled names. If a future iOS renames them, reloads still apply and views redraw on their next state change. `swapify doctor` reports it.
-- A UIKit or AppKit screen keeps what was set up outside its view controller's `loadView`, `viewDidLoad` and `viewWillAppear`, for example in `init` or by the code that presented it. Such a view controller can implement `@objc func injected()` to set it up again after a reload.
+- A UIKit or AppKit screen keeps what was set up outside its view controller's `loadView`, `viewDidLoad` and `viewWillAppear`, for example in `init` or by the code that presented it. Such a view controller can implement `@objc func injected()` to set it up again after a reload. A view can implement it too: it then updates itself, and its screen is not built again.
 - The app must be in the foreground, because iOS suspends background apps.
 - A macOS app runs without the App Sandbox under swapify, so it reads and writes files outside its container: it does not see the data it saved in its container before.
 

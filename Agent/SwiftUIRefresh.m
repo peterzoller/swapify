@@ -12,11 +12,11 @@
 
 #if TARGET_OS_OSX
 typedef NSView SWPView;
-static const char *const hostingView = "NSHostingView";
+static const char hostingView[] = "_TtGC7SwiftUI13NSHostingView";  // NSHostingView<Content>
 static const char *const viewGraphGetter = "$s7SwiftUI13NSHostingViewC9viewGraphAA0dF0Cvg";
 #else
 typedef UIView SWPView;
-static const char *const hostingView = "_UIHostingView";
+static const char hostingView[] = "_TtGC7SwiftUI14_UIHostingView";  // _UIHostingView<Content>
 static const char *const viewGraphGetter = "$s7SwiftUI14_UIHostingViewC9viewGraphAA0dF0Cvg";
 #endif
 
@@ -39,12 +39,13 @@ static struct {
 // A UIKit or AppKit app without SwiftUI has nothing to redraw here. The binary is
 // SwiftUI.framework/SwiftUI on iOS, and SwiftUI.framework/Versions/A/SwiftUI on macOS.
 BOOL SWPSwiftUILoaded(void) {
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+    static BOOL loaded;  // an image stays loaded, so the images are searched only until it is
+    for (uint32_t i = 0; !loaded && i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i), *framework = strstr(name, "/SwiftUI.framework/");
         size_t length = strlen(name);
-        if (framework && length > 8 && !strcmp(name + length - 8, "/SwiftUI")) return YES;
+        loaded = framework && length > 8 && !strcmp(name + length - 8, "/SwiftUI");
     }
-    return NO;
+    return loaded;
 }
 
 BOOL SWPSwiftUIRefreshAvailable(void) {
@@ -62,9 +63,11 @@ BOOL SWPSwiftUIRefreshAvailable(void) {
            API.invalidateAllValues && API.invalidateLazyContainers && API.release;
 }
 
+// A hosting view is an instance of SwiftUI's generic class, or of a subclass of it. The
+// name is compared from its start: an app's own "MyNSHostingViewWrapper" has no view graph.
 static void collectHostingViews(SWPView *view, NSMutableArray *hosts) {
     for (Class c = object_getClass(view); c; c = class_getSuperclass(c))
-        if (strstr(class_getName(c), hostingView)) {
+        if (strncmp(class_getName(c), hostingView, sizeof hostingView - 1) == 0) {
             [hosts addObject:view];
             break;
         }
@@ -89,6 +92,7 @@ NSDictionary *SWPSwiftUIRefresh(void) {
     API.invalidateLazyContainers();
     for (SWPView *view in hosts) {
         void *viewGraph = API.hostingViewGraph((__bridge void *)view);
+        if (!viewGraph) continue;
         API.invalidateAllValues(API.graph(viewGraph));
         API.emptyTransaction(NULL, viewGraph);
         API.flushTransactions(viewGraph);

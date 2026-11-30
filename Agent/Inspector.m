@@ -49,10 +49,11 @@ static NSArray *accessibilityChildren(id node) {
 }
 
 // An element with no place on screen has the frame CGRectNull, whose origin is
-// infinite, and JSON has no such number.
+// infinite, and a broken layout can give a size that is not a number. JSON has neither,
+// and one such frame would fail the whole reply.
 static BOOL hasFrame(id element) {
     CGRect frame = [element accessibilityFrame];
-    return isfinite(frame.origin.x) && isfinite(frame.origin.y);
+    return isfinite(frame.origin.x) && isfinite(frame.origin.y) && isfinite(frame.size.width) && isfinite(frame.size.height);
 }
 
 static void collectElements(id node, NSMutableArray *elements, int depth) {
@@ -217,6 +218,7 @@ NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
             [window drawViewHierarchyInRect:window.frame afterScreenUpdates:YES];
     }];
     NSArray *size = @[ @(bounds.size.width * scale), @(bounds.size.height * scale) ];
+    if (!png) return @{@"ok" : @NO, @"error" : @"cannot render the screen"};
     if (!path)  // device: no path, so the PNG goes back in the reply
         return @{@"ok" : @YES, @"png" : [png base64EncodedStringWithOptions:0], @"ms" : @(SWPNowMs() - start),
                  @"size" : size};
