@@ -125,7 +125,7 @@ struct IRModule {
     /// The byte offset of `needle` in `bytes` at or after `start`. `memmem` is much
     /// faster than Foundation's and the standard library's searches on megabytes of IR.
     static func offset(of needle: [UInt8], in bytes: [UInt8], from start: Int = 0) -> Int? {
-        guard start <= bytes.count else { return nil }
+        guard start < bytes.count, !needle.isEmpty else { return nil }  // an empty array has no base address
         return bytes.withUnsafeBytes { haystack in
             needle.withUnsafeBytes { pattern in
                 memmem(haystack.baseAddress! + start, haystack.count - start, pattern.baseAddress!, pattern.count)
@@ -135,6 +135,7 @@ struct IRModule {
     }
 
     static func contains(_ text: String, _ needle: String) -> Bool {
+        guard !text.isEmpty, !needle.isEmpty else { return false }
         var text = text
         return text.withUTF8 { haystack in
             Array(needle.utf8).withUnsafeBytes { pattern in
@@ -157,8 +158,11 @@ struct IRModule {
         var groups: [Substring] = []
         var depth = 0
         var start = rest.startIndex
+        var quoted = false  // inside `"…"`, where a brace or a comma is text: a name or a `c"…"` string
         for i in rest.indices {
             let c = rest[i]
+            if c == "\"" { quoted.toggle() }
+            if quoted { continue }
             if c == "{" { if depth == 0 { start = i }; depth += 1 }
             if c == "}" {
                 depth -= 1
@@ -171,7 +175,10 @@ struct IRModule {
         var parts: [Substring] = []
         var level = 0
         var partStart = body.startIndex
+        quoted = false
         for i in body.indices {
+            if body[i] == "\"" { quoted.toggle() }
+            if quoted { continue }
             switch body[i] {
             case "(", "{", "[": level += 1
             case ")", "}", "]": level -= 1
@@ -200,10 +207,11 @@ struct IRModule {
         var i = line.utf8.index(open.upperBound, offsetBy: 0)
         let utf8 = line.utf8
         while i < utf8.endIndex, utf8[i] != UInt8(ascii: "\"") {
-            if utf8[i] == UInt8(ascii: "\\"), let hex = UInt8(String(line[utf8.index(after: i)...].prefix(2)), radix: 16) {
+            if utf8[i] == UInt8(ascii: "\\"), let next = utf8.index(i, offsetBy: 3, limitedBy: utf8.endIndex),
+               let hex = UInt8(String(line[utf8.index(after: i)..<next]), radix: 16) {
                 if hex == 0 { break }
                 bytes.append(hex)
-                i = utf8.index(i, offsetBy: 3)
+                i = next
             } else {
                 bytes.append(utf8[i])
                 i = utf8.index(after: i)

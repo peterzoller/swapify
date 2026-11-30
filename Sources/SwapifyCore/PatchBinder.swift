@@ -67,8 +67,12 @@ enum PatchBinder {
         for entity in module.entities {
             guard let name = entity.name, !imported.contains(name) else { continue }
             var text = entity.text
-            for (expression, alias) in aliases where IRModule.contains(text, expression) {
-                text = text.replacingOccurrences(of: expression, with: alias)
+            // Every alias expression is a getelementptr into full metadata, `$s…Mf`: one
+            // search for that rules out most entities before a search for each alias.
+            if !aliases.isEmpty, IRModule.contains(text, "Mf\", i32 0, i32 ") {
+                for (expression, alias) in aliases where IRModule.contains(text, expression) {
+                    text = text.replacingOccurrences(of: expression, with: alias)
+                }
             }
             texts[name] = text
         }
@@ -131,14 +135,19 @@ enum PatchBinder {
                           && $0 != "llvm.used" && $0 != "llvm.compiler.used" }.count)
     }
 
-    /// The expression of `@N = alias <type>, getelementptr …`.
+    /// The expression of `@N = [linkage and visibility] alias <type>, getelementptr …`.
     static func aliasExpression(_ line: String) -> String? {
-        guard let alias = line.range(of: " = alias "), IRModule.definedName(line) != nil,
-              let comma = line[alias.upperBound...].firstIndex(of: ",")
+        guard IRModule.definedName(line) != nil, let equals = line.range(of: " = ") else { return nil }
+        var rest = line[equals.upperBound...]
+        while !rest.hasPrefix("alias ") {
+            guard let word = linkages.first(where: { rest.hasPrefix($0) }) else { return nil }
+            rest = rest.dropFirst(word.count)
+        }
+        guard let alias = rest.range(of: "alias "), let comma = line[alias.upperBound...].firstIndex(of: ",")
         else { return nil }
-        let rest = line[line.index(after: comma)...]
-        guard rest.hasPrefix(" getelementptr") else { return nil }
-        let expression = rest.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = line[line.index(after: comma)...]
+        guard value.hasPrefix(" getelementptr") else { return nil }
+        let expression = value.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
         return expression.hasSuffix(")") ? expression : nil
     }
 
@@ -168,9 +177,7 @@ enum PatchBinder {
         if let brace = head.range(of: "{", options: .backwards) { head = String(head[..<brace.lowerBound]) }
         head = head.trimmingCharacters(in: .whitespaces)
         while let debug = head.range(of: #"\s*!dbg !\d+"#, options: .regularExpression) { head.removeSubrange(debug) }
-        for linkage in ["internal ", "private ", "linkonce_odr ", "hidden ", "protected ", "dso_local "] {
-            head = head.replacingOccurrences(of: linkage, with: "")
-        }
+        for linkage in linkages { head = head.replacingOccurrences(of: linkage, with: "") }
         return "declare \(removingParameterNames(head))\n"
     }
 
@@ -194,6 +201,11 @@ enum PatchBinder {
         }
         return String(decoding: result, as: UTF8.self)
     }
+
+    /// Linkage, visibility and address words of a definition, which a declaration of
+    /// something another image defines does not have.
+    static let linkages = ["internal ", "private ", "linkonce_odr ", "linkonce ", "weak_odr ", "weak ", "available_externally ",
+                           "hidden ", "protected ", "dso_local ", "local_unnamed_addr ", "unnamed_addr "]
 
     static let directReference = "i8 1, i32 trunc (i64 sub (i64 ptrtoint (ptr @"
     static let relativeReference = "sub (i64 ptrtoint (ptr @"

@@ -137,4 +137,40 @@ import Testing
             """
         #expect(PatchBinder.exports(fromDyldInfo: output) == ["$s3App4mainyyF", "$s3App4mainyyFTX"])
     }
+
+    /// A private type's `$s…N` is an `internal alias`. Code that names its metadata gets the
+    /// app's all the same.
+    @Test func anAliasWithLinkageWordsIsStillAnAlias() throws {
+        let line = #"@"$s1A3FooVN" = internal unnamed_addr alias %swift.type, getelementptr inbounds (<{ ptr, ptr, i64, ptr }>, ptr @"$s1A3FooVMf", i32 0, i32 2)"#
+        #expect(PatchBinder.aliasExpression(line) == #"getelementptr inbounds (<{ ptr, ptr, i64, ptr }>, ptr @"$s1A3FooVMf", i32 0, i32 2)"#)
+        #expect(PatchBinder.aliasExpression(#"@"$s1A3FooVN" = internal global ptr null"#) == nil)
+
+        let patch = Self.patch.replacingOccurrences(of: #"@"$s1A3FooVN" = alias"#, with: #"@"$s1A3FooVN" = internal alias"#)
+        let bound = try PatchBinder.bind(patch, exports: Self.exports).ir
+        #expect(bound.contains(#"ret ptr @"$s1A3FooVN""#))
+        #expect(!bound.contains(#"@"$s1A3FooVMf""#))
+    }
+
+    @Test func aDeclarationHasNoLinkageOfADefinition() {
+        let declaration = PatchBinder.declaration("define weak_odr hidden swiftcc ptr @\"$s1A3FooVMa\"(i64 %0) local_unnamed_addr #0 {\n}\n")
+        #expect(declaration == "declare swiftcc ptr @\"$s1A3FooVMa\"(i64) #0\n")
+    }
+}
+
+@Suite struct IRModuleTests {
+    /// A brace, a bracket or a comma inside quotes is text, as in an Objective-C selector's name.
+    @Test func quotedTextDoesNotSplitElements() {
+        let line = #"@x = constant { ptr, i32 } { ptr @"\01-[Foo bar:baz:], {x}", i32 7 }"#
+        #expect(IRModule.elements(of: line) == [#"ptr @"\01-[Foo bar:baz:], {x}""#, "i32 7"])
+    }
+
+    @Test func aStringCutShortDoesNotTrap() {
+        #expect(IRModule.cString(#"@.str = private constant [3 x i8] c"ab\0"#) == "ab\\0")
+        #expect(IRModule.cString(#"@.str = private constant [3 x i8] c"ab\00""#) == "ab")
+    }
+
+    @Test func searchesOfNothingFindNothing() {
+        #expect(IRModule.offset(of: Array("x".utf8), in: []) == nil)
+        #expect(!IRModule.contains("", "x"))
+    }
 }

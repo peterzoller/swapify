@@ -19,6 +19,8 @@
 - A reload of a file with a `UIHostingController` or `NSHostingController` subclass built its view again, which reset the `@State` of its SwiftUI views (#25).
 - On macOS, `tap` on a button in a table row selected the row and did not press the button. `ui` and `tap` saw the front window only: now every visible window of the app (#25).
 - A view whose class name only contains `NSHostingView` or `_UIHostingView` was taken for a SwiftUI hosting view, and a frame that is not a number failed the whole `ui` reply (#25).
+- Reloaded code got the patch's own copy of a type, a second type to SwiftUI and to `==`, in two more places: a static method of a protocol extension called on a private or fixed-layout type, and a type chosen by a condition, `flag ? A.self : B.self` (#23).
+- A device patch kept its own metadata for a type whose `$s…N` alias has a linkage word, and the IR parser trapped on a few malformed inputs (#23).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).

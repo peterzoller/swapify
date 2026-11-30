@@ -60,6 +60,66 @@ struct MetadataSlotsTests {
         #expect(object.succeeded, "\(object.output.prefix(1500))")
     }
 
+    /// Rewrites `source` and checks that `function` no longer names the patch's own
+    /// metadata, and that the rewritten module compiles.
+    func slots(_ source: String, function name: String) throws -> String {
+        let (ir, command) = try compile(source)
+        #expect(function(ir, name).contains("VMf\", i32 0, i32"), "the test needs a direct reference to rewrite")
+        let rewritten = MetadataSlots.rewrite(ir)
+        let after = function(rewritten, name)
+        #expect(after.contains("load ptr, ptr @\"swapify.meta.$s3App"))
+        #expect(!after.contains("VMf\", i32 0, i32"), "\(after)")
+        let path = root.appendingPathComponent("slots.ll").path
+        try rewritten.write(toFile: path, atomically: true, encoding: .utf8)
+        let object = try Shell.run(FrontendCommand.compileIR(command, ir: path, output: path + ".o"))
+        #expect(object.succeeded, "\(object.output.prefix(1500))")
+        return after
+    }
+
+    /// A static method of a protocol extension gets the type as `ptr swiftself <metadata>`.
+    @Test func aMetatypePassedAsSelfReadsTheSlot() throws {
+        let after = try slots("""
+            protocol Themed {}
+            extension Themed { static func current() -> Any.Type { Self.self } }
+            private struct Theme: Themed { var scale = 1.0 }
+
+            func current() -> Any.Type { Theme.current() }
+
+            """, function: "$s3App7currentypXpyF")
+        #expect(after.contains("ptr swiftself %swp.meta."))
+    }
+
+    /// `flag ? A.self : B.self` is a phi of two constants. A phi comes first in its block,
+    /// so each value is loaded in the block its branch comes from.
+    @Test func aTypeChosenByAConditionReadsTheSlots() throws {
+        let after = try slots("""
+            private struct Light { var scale = 1.0 }
+            private struct Dark { var scale = 2.0 }
+
+            func pick(_ dark: Bool) -> Any.Type {
+                let type: Any.Type = dark ? Dark.self : Light.self
+                return type
+            }
+
+            """, function: "$s3App4pickyypXpSbF")
+        let lines = after.components(separatedBy: "\n")
+        let phi = try #require(lines.first { $0.contains(" = phi ptr ") && $0.contains("%swp.meta.") })
+        #expect(phi.components(separatedBy: "%swp.meta.").count == 3, "both branches: \(phi)")
+        let loads = lines.indices.filter { lines[$0].contains("= load ptr, ptr @\"swapify.meta.") }
+        #expect(loads.count == 2 && loads.allSatisfy { lines[$0 + 1].hasPrefix("  br label ") }, "\(after)")
+    }
+
+    @Test func metadataOffsetsStopAtAnElementOfUnknownSize() {
+        let ir = """
+            @"$s1A1SVMf" = internal constant <{ ptr, ptr, i64, ptr, [4 x i8], %odd, i32 }> zeroinitializer
+            @"$s1A1SVN" = hidden alias %swift.type, getelementptr inbounds nuw (<{ ptr, ptr, i64, ptr, [4 x i8], %odd, i32 }>, ptr @"$s1A1SVMf", i32 0, i32 2)
+
+            """
+        let type = MetadataSlots.staticMetadata(ir)["$s1A1SVMf"]
+        #expect(type?.metadata == "$s1A1SVN" && type?.addressPoint == 16)
+        #expect(type?.offsets == [0, 8, 16, 24, 32, 36])  // the element after `%odd` has no known offset
+    }
+
     @Test func aFileWithoutStaticMetadataIsUnchanged() {
         let ir = "define void @f() {\nentry:\n  ret void\n}\n"
         #expect(MetadataSlots.rewrite(ir) == ir)

@@ -95,6 +95,10 @@ enum LayoutGuard {
             result += String(decoding: bytes[copied..<i], as: UTF8.self)
             if reference == name {
                 result += "@self"
+            } else if reference.hasPrefix("got."), result.hasSuffix(indirect) {
+                // An indirect symbolic reference, through a `got.` pointer, names the same
+                // type as a direct one: which of the two the compiler writes is not layout.
+                result = result.dropLast(indirect.count) + direct + "@" + reference.dropFirst("got.".count)
             } else if depth < 3, isData(reference) {
                 result += "{" + canonical(module, reference, depth: depth + 1) + "}"
             } else {
@@ -105,6 +109,11 @@ enum LayoutGuard {
         }
         return result + String(decoding: bytes[copied...], as: UTF8.self)
     }
+
+    /// The start of a symbolic reference in a mangled name: its kind, 1 for direct and 2
+    /// for indirect, then the relative address.
+    private static let direct = "i8 1, i32 trunc (i64 sub (i64 ptrtoint (ptr "
+    private static let indirect = "i8 2, i32 trunc (i64 sub (i64 ptrtoint (ptr "
 
     /// Strings and mangled type names: compiler-numbered constants whose names
     /// carry no meaning.
