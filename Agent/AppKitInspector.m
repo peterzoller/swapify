@@ -11,11 +11,27 @@
 // which every call checks, because a rebuilt view controller can bring a new hosting view.
 BOOL SWPEnableAccessibility(void) { return SWPSwiftUIEnableAccessibility(); }
 
-// The app's visible windows, front to back.
+// Adds `window` to `windows`, after what is attached to it and so in front of it: its
+// sheet, and its child windows, such as a popover. A window that cannot become key and
+// that NSApp.orderedWindows leaves out is not one a person works in, such as a tooltip.
+static void addWindow(NSWindow *window, NSMutableArray<NSWindow *> *windows) {
+    if (!window || [windows containsObject:window]) return;
+    addWindow(window.attachedSheet, windows);
+    for (NSWindow *child in window.childWindows.reverseObjectEnumerator) addWindow(child, windows);
+    if (window.visible && window.contentView && window.alphaValue > 0 &&
+        (window.canBecomeKeyWindow || [NSApp.orderedWindows containsObject:window]))
+        [windows addObject:window];
+}
+
+// The app's visible windows, front to back: the key window, the main window, the windows
+// that NSApp.orderedWindows has in order, and then the rest. orderedWindows alone has no
+// panels, so no sheet, popover or inspector panel.
 static NSArray<NSWindow *> *visibleWindows(void) {
-    NSMutableArray *windows = [NSMutableArray array];
-    for (NSWindow *window in NSApp.orderedWindows)
-        if (window.visible && window.contentView && window.alphaValue > 0) [windows addObject:window];
+    NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
+    addWindow(NSApp.keyWindow, windows);
+    addWindow(NSApp.mainWindow, windows);
+    for (NSWindow *window in NSApp.orderedWindows) addWindow(window, windows);
+    for (NSWindow *window in NSApp.windows) addWindow(window, windows);
     return windows;
 }
 

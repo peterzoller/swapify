@@ -9,8 +9,10 @@
 //
 //   - In a window: the view is unloaded and loaded again through the view controller's
 //     own loadView (a nib or storyboard too) and viewDidLoad. The new view takes the old
-//     one's place, frame and the constraints that pinned it, and viewWillAppear and
-//     viewDidAppear run again. A window's content view is replaced through the window.
+//     one's place, frame and the constraints that pinned it. A window's content view is
+//     replaced through the window. The view controller gets viewWillDisappear and
+//     viewDidDisappear first, and AppKit itself calls viewWillAppear and viewDidAppear
+//     when the new view enters the window.
 //   - Loaded but in no window, such as another tab: the view is unloaded, and AppKit
 //     loads it with the new code when it shows it again.
 //
@@ -93,7 +95,9 @@ static void releaseChildren(NSViewController *vc) {
 
 // A pane of a split view controller is one of its split view's arranged subviews, which
 // only the controller manages. So the item leaves and comes back at its index, with the
-// view loaded again, and the dividers return to where they were.
+// view loaded again, and the dividers return to where they were. AppKit calls
+// viewWillDisappear and viewDidDisappear when the item leaves, and viewWillAppear and
+// viewDidAppear when it comes back.
 static BOOL rebuildPane(NSViewController *vc, NSSplitViewController *split) {
     NSSplitViewItem *item = [split splitViewItemForViewController:vc];
     NSUInteger index = item ? [split.splitViewItems indexOfObject:item] : NSNotFound;
@@ -102,8 +106,6 @@ static BOOL rebuildPane(NSViewController *vc, NSSplitViewController *split) {
     NSMutableArray<NSNumber *> *dividers = [NSMutableArray array];
     for (NSView *pane in view.arrangedSubviews)
         [dividers addObject:@(view.vertical ? NSMaxX(pane.frame) : NSMaxY(pane.frame))];
-    [vc viewWillDisappear];  // as in `rebuild`
-    [vc viewDidDisappear];
     [split removeSplitViewItem:item];
     releaseChildren(vc);
     [vc setValue:nil forKey:@"view"];
@@ -135,7 +137,9 @@ static BOOL rebuild(NSViewController *vc) {
     BOOL autoresizing = old.translatesAutoresizingMaskIntoConstraints;
 
     // The view leaves the window and comes back: what viewWillAppear started, such as an
-    // observer or a timer, stops first, or each reload would start one more.
+    // observer or a timer, stops first, or each reload would start one more. AppKit does not
+    // make these two calls for a view that its view controller has let go. It does make the
+    // appear calls, when the new view enters the window.
     [vc viewWillDisappear];
     [vc viewDidDisappear];
     [vc setValue:nil forKey:@"view"];  // NSViewController.view accepts nil, and loads again on the next read
@@ -165,9 +169,7 @@ static BOOL rebuild(NSViewController *vc) {
             SWP_LOG("could not pin a rebuilt view again: %s\n", exception.reason.UTF8String);
         }
     }
-    [vc viewWillAppear];
     [fresh layoutSubtreeIfNeeded];
-    [vc viewDidAppear];
     return YES;
 }
 
