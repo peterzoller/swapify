@@ -8,7 +8,7 @@
 | `Sources/swapify` | The command-line interface |
 | `Agent` | The in-app agent, Objective-C, built by `scripts/build-agent.sh` |
 | `Tests/SwapifyCoreTests` | Unit tests (Swift Testing) |
-| `Examples/Showcase`, `Notes`, `Desk` | A SwiftUI app with a local package, a UIKit app, and a macOS app, used by the end-to-end tests |
+| `Examples/Showcase`, `Notes`, `Desk`, `Ticker` | A SwiftUI app with a local package, a UIKit app, a macOS app, and a macOS app with no window and an embedded framework, used by the end-to-end tests |
 | `docs` | Architecture, protocol, agents, troubleshooting, and research |
 
 ## Develop
@@ -16,7 +16,8 @@
 ```sh
 swift build            # the CLI; it builds the agent on demand from a source checkout
 make test              # unit tests
-make e2e               # the whole pipeline against Examples/Showcase (SwiftUI) and Examples/Notes (UIKit) in a simulator
+make e2e               # the whole pipeline against Examples/Showcase (SwiftUI) and Examples/Notes (UIKit) in a simulator,
+                       # and against Examples/Ticker, a macOS app with no window
 make e2e-mac           # the same against Examples/Desk on this Mac; its window opens and takes focus
 ```
 

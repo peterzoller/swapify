@@ -10,6 +10,8 @@
 
 - The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
 
+- Examples/Ticker, a macOS app with no window and an embedded framework, and its end-to-end test, `scripts/e2e-mac-headless.py`. It never takes the screen or the focus, so `make e2e` now covers macOS too. `make e2e-mac` runs the test with a window, Examples/Desk.
+
 ### Changed
 
 - The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
@@ -84,6 +86,8 @@
 
 - The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
 
+- Examples/Ticker, a macOS app with no window and an embedded framework, and its end-to-end test, `scripts/e2e-mac-headless.py`. It never takes the screen or the focus, so `make e2e` now covers macOS too. `make e2e-mac` runs the test with a window, Examples/Desk.
+
 ### Changed
 
 - The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
@@ -102,6 +106,8 @@
 ### Added
 
 - The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
+
+- Examples/Ticker, a macOS app with no window and an embedded framework, and its end-to-end test, `scripts/e2e-mac-headless.py`. It never takes the screen or the focus, so `make e2e` now covers macOS too. `make e2e-mac` runs the test with a window, Examples/Desk.
 
 ### Changed
 
@@ -130,6 +136,8 @@
 
 - The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
 
+- Examples/Ticker, a macOS app with no window and an embedded framework, and its end-to-end test, `scripts/e2e-mac-headless.py`. It never takes the screen or the focus, so `make e2e` now covers macOS too. `make e2e-mac` runs the test with a window, Examples/Desk.
+
 ### Changed
 
 - The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
@@ -148,6 +156,8 @@
 ### Added
 
 - The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
+
+- Examples/Ticker, a macOS app with no window and an embedded framework, and its end-to-end test, `scripts/e2e-mac-headless.py`. It never takes the screen or the focus, so `make e2e` now covers macOS too. `make e2e-mac` runs the test with a window, Examples/Desk.
 
 ### Changed
 

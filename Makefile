@@ -30,8 +30,9 @@ e2e: agent
 	swift build
 	python3 -I scripts/e2e.py
 	python3 -I scripts/e2e-uikit.py
+	python3 -I scripts/e2e-mac-headless.py
 
-# Not a part of `e2e`: the macOS example opens on this Mac and takes focus.
+# Not a part of `e2e`: this macOS example opens a window on this Mac and takes focus.
 e2e-mac: agent
 	swift build
 	python3 -I scripts/e2e-mac.py

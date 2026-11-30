@@ -1,0 +1,33 @@
+name: Ticker
+options:
+  deploymentTarget:
+    macOS: "15.0"
+targets:
+  Ticker:
+    type: application
+    platform: macOS
+    sources: [Ticker]
+    dependencies:
+      - target: TickerKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hotreload.ticker
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        # No window, no Dock icon, and it never comes to the front.
+        INFOPLIST_KEY_LSBackgroundOnly: YES
+        SWIFT_VERSION: "6.0"
+        # As Xcode's macOS app template sets it. swapify turns it off for its own build.
+        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_IDENTITY: "-"
+  # A framework that the app embeds, in Ticker.app/Contents/Frameworks.
+  TickerKit:
+    type: framework
+    platform: macOS
+    sources: [TickerKit]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hotreload.tickerkit
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_IDENTITY: "-"

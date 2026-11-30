@@ -150,7 +150,7 @@ In a project, delete `swapify.json`, `.swapify/`, the `swapify` entry in `.mcp.j
 ```sh
 swift build                          # the CLI; the agent inside the app is built from Agent/
 make test                            # unit tests
-make e2e                             # the whole pipeline against Examples/Showcase (SwiftUI) and Examples/Notes (UIKit) in a simulator
+make e2e                             # the whole pipeline against Examples/Showcase (SwiftUI) and Examples/Notes (UIKit) in a simulator, and Examples/Ticker, a macOS app with no window
 python3 -I scripts/e2e.py --device   # Showcase on the connected iPhone (it needs a signing team); e2e-uikit.py takes --device too
 python3 -I scripts/e2e-mac.py        # Examples/Desk, AppKit and SwiftUI, on this Mac; its window opens and takes focus
 scripts/release.sh 0.1.0             # tags and publishes a release; see the script's header
