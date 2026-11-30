@@ -1,4 +1,7 @@
 build/
+# Folders named Build hold sources. Where the file system ignores case, `build/` hides them.
+!Sources/SwapifyCore/Build/
+!Tests/SwapifyCoreTests/Build/
 *.dSYM/
 .DS_Store
 .build/
