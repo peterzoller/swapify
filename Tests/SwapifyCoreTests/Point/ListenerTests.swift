@@ -25,14 +25,31 @@ import Testing
         #expect(!prompt.contains("code around it") && !prompt.contains("screenshot of the screen"))
     }
 
-    @Test func aHostingViewStandsForTheViewItHosts() {
-        let names = Listener.codeNames(["BadgeView", "_UIHostingView<TodayView>", "UIHostingController<TodayView>", "BadgeView"])
-        #expect(names == ["BadgeView", "TodayView (SwiftUI)"])
+    @Test func aHostingViewStandsForTheAppsViewsItHosts() {
+        let names = Listener.codeNames([
+            "Notes.BadgeView",
+            "SwiftUI._UIHostingView<SwiftUI.ModifiedContent<SwiftUI.LazyView<Notes.TodayView>, SwiftUI.RootModifier>>",
+            "SwiftUI.UIHostingController<Notes.TodayView>",
+            "SwiftUI.CellHostingView<SwiftUI.ModifiedContent<SwiftUI._ViewList_View, SwiftUI.CollectionViewCellModifier>>",
+            "Notes.BadgeView",
+            "LegacyBadgeView",
+        ])
+        #expect(names == ["BadgeView", "TodayView (SwiftUI)", "LegacyBadgeView"])
     }
 
     @Test func runtimeClassNamesAreDemangled() {
         #expect(PatchBuilder.demangle(["_TtC5Notes18ListViewController", "UINavigationController"])
                 == ["ListViewController", "UINavigationController"])
+    }
+
+    @Test func aRowOfASwiftUIListNamesTheAppsView() {
+        // The classes around a row of the task list, as Examples/Showcase sent them.
+        let classes = [
+            "_TtGC7SwiftUI15CellHostingViewGVS_15ModifiedContentVS_14_ViewList_ViewVS_26CollectionViewCellModifier__",
+            "_TtCGC7SwiftUI32NavigationStackHostingControllerVS_7AnyView_P10$1ca654c8811HostingView",
+            "_TtGC7SwiftUI14_UIHostingViewGVS_15ModifiedContentGVS_8LazyViewV8Showcase12TaskListView_VS_12RootModifier__",
+        ]
+        #expect(Listener.codeNames(PatchBuilder.demangle(classes, simplified: false)) == ["TaskListView (SwiftUI)"])
     }
 
     @Test func eachToolIsAStep() {

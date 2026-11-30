@@ -96,10 +96,11 @@ struct PatchBuilder {
     static func demangle(_ symbol: String) -> String { demangle([symbol])[0] }
 
     /// The names of `symbols`, with one run of the demangler for all of them: it prints
-    /// one line for each.
-    static func demangle(_ symbols: [String]) -> [String] {
+    /// one line for each. A name that is not `simplified` keeps its modules.
+    static func demangle(_ symbols: [String], simplified: Bool = true) -> [String] {
         guard !symbols.isEmpty else { return [] }
-        let output = (try? Shell.run(["xcrun", "swift-demangle", "--simplified", "--compact"] + symbols).output) ?? ""
+        let options = simplified ? ["--simplified", "--compact"] : ["--compact"]
+        let output = (try? Shell.run(["xcrun", "swift-demangle"] + options + symbols).output) ?? ""
         let names = output.split(separator: "\n", omittingEmptySubsequences: false).map {
             $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "nominal type descriptor for ", with: "")
         }

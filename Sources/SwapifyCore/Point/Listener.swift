@@ -74,7 +74,7 @@ public struct Listener: Sendable {
         }
         report(.request(request, screenshot: screenshot))
         let session = workspace.loadSession()
-        let prompt = Self.prompt(request, code: Self.codeNames(PatchBuilder.demangle(request.classes)),
+        let prompt = Self.prompt(request, code: Self.codeNames(PatchBuilder.demangle(request.classes, simplified: false)),
                                  screenshot: screenshot, platform: session.launch?.platform)
         // What the agent changes, to reload it if nothing else does.
         let before = try? agent.ping().generation
@@ -212,19 +212,27 @@ public struct Listener: Sendable {
         return parts.joined(separator: ", ")
     }
 
-    /// The app's code, from the demangled names of the classes around an element. A SwiftUI
-    /// hosting view or controller stands for the view it hosts.
+    /// The app's code, from the demangled names of the classes around an element, with their
+    /// modules. A SwiftUI hosting view or controller stands for the app's views it hosts, and
+    /// for nothing when it hosts only SwiftUI's own views.
     static func codeNames(_ classes: [String]) -> [String] {
         var names: [String] = []
         for name in classes {
-            var code = name
-            if name.contains("Hosting"), let open = name.firstIndex(of: "<"), name.hasSuffix(">") {
-                code = String(name[name.index(after: open)..<name.index(before: name.endIndex)]) + " (SwiftUI)"
+            // Module and type, such as ("SwiftUI", "_UIHostingView") and ("Showcase", "TaskListView").
+            let types = name.matches(of: /([A-Za-z_]\w*)\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/).map { (module: String($0.1), type: String($0.2)) }
+            var code = [types.first?.type ?? name]
+            if let host = types.first, isSystem(host.module), host.type.contains("Hosting") {
+                code = types.dropFirst().filter { !isSystem($0.module) }.map { $0.type + " (SwiftUI)" }
             }
-            if code.count > 100 { code = String(code.prefix(99)) + "…" }
-            if !names.contains(code) { names.append(code) }
+            names += code.filter { !names.contains($0) }
         }
         return names
+    }
+
+    /// SwiftUI and the modules its views are built on. A module whose name starts with an
+    /// underscore is an overlay, or `__C` for C and Objective-C.
+    private static func isSystem(_ module: String) -> Bool {
+        module.hasPrefix("_") || ["Swift", "SwiftUI", "SwiftUICore", "UIKit", "AppKit", "Foundation"].contains(module)
     }
 
     /// The first line of an answer, short enough for the app's banner.
