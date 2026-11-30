@@ -48,7 +48,7 @@ private struct Project {
         #expect(session.recordReload(of: files, root: workspace.root.path) == nil)
         let directory = workspace.patches.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let sources = try Reloader(workspace: workspace).patchSources(session.filesToCompile(for: files), session: session, directory: directory)
+        let sources = try session.patchSources(session.filesToCompile(for: files), directory: directory)
         guard case .compiled(let units) = try PatchCompiler(workspace: workspace).compile(sources, session: session, directory: directory) else {
             throw SwapifyError("the files do not compile")
         }

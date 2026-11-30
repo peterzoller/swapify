@@ -67,7 +67,7 @@ import Testing
         session.build.changed = ["/r/App/A.swift", "/r/App/Card.swift", "/r/App/LogicTests.swift"]
         let errors = ["/r/App/LogicTests.swift:1:8: error: no such module 'XCTest'", "/r/App/A.swift:3:1: error: expected '}'"]
         // Card.swift failed too, but only for the error in A.swift: it stays.
-        let failing = Reloader.failingByThemselves(["/r/App/Card.swift", "/r/App/LogicTests.swift"], errors: errors)
+        let failing = ChangedSet.failingByThemselves(["/r/App/Card.swift", "/r/App/LogicTests.swift"], errors: errors)
         #expect(failing == ["/r/App/LogicTests.swift"])
         let kept = session.forgetting(failing)
         #expect(kept.build.borrowed == ["/r/App/Card.swift": "/r/App/A.swift"])

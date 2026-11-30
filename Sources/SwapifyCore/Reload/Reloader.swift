@@ -30,14 +30,14 @@ public struct Reloader: Sendable {
             report.errors = ["The last build is for \(built.name), but it is not running. Run `\(built.runCommand)` again."]
             return report
         }
-        // Files the build did not compile and no reload has compiled yet. They join the
-        // saved session when their own compile passes (see `Session.forgetting`).
-        let candidates = paths.filter { session.build.commands[$0] == nil && session.build.borrowed[$0] == nil }
-        if let problem = session.recordReload(of: paths, root: workspace.root.path, markChanged: markChanged) {
-            report.errors = [problem]
+        var changed: ChangedSet
+        do {
+            changed = try ChangedSet(reloading: paths, session: session, workspace: workspace, markChanged: markChanged)
+        } catch let problem as ChangedSet.Problem {
+            report.errors = [problem.description]
             return report
         }
-        try workspace.save(session.forgetting(candidates))
+        session = changed.session
         let agent = Agent(workspace: workspace).keepingConnection()
 
         // dlopen returns the image it already loaded for a known path, so every
@@ -47,28 +47,24 @@ public struct Reloader: Sendable {
         let directory = workspace.patches.appendingPathComponent("\(generation)-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Each file with its build command, as the only primary file, in parallel, to IR.
-        let units: [PatchCompiler.Unit], links: [FileLinks]
-        switch try compile(paths, session: session, directory: directory) {
+        let units: [PatchCompiler.Unit]
+        let compiler = PatchCompiler(workspace: workspace)
+        switch try changed.compile(in: directory, with: { sources, first in
+            try compiler.compile(sources, session: session, directory: directory, startingAt: first)
+        }) {
         case .failed(let errors, let files):
             report.compiled = files
             report.status = .compileError
             report.errors = errors
-            try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: errors)))
             return report
-        case .compiled(let compiled, let compiledLinks):
-            (units, links) = (compiled, compiledLinks)
+        case .compiled(let compiled):
+            units = compiled
         }
         report.compiled = units.map(\.source.file)
-        try workspace.save(session)
         report.timings.compile = milliseconds(since: start)
         let (result, sideFields) = try load(units, session: session, agent: agent, directory: directory, report: report,
                                             generation: generation, snapshot: snapshot, start: start)
-        if result.status == .live {
-            // What each file of the patch is linked to, for the next patch. Files of a patch
-            // with side fields get none, so they are in every later patch: code in any file
-            // can reach such a class's fields, and the rewrite must see it.
-            for (unit, links) in zip(units, links) { try workspace.saveLinks(sideFields ? nil : links, of: unit.source.file) }
-        }
+        if result.status == .live { try changed.loaded(sideFields: sideFields) }
         return result
     }
 
@@ -111,59 +107,6 @@ public struct Reloader: Sendable {
                 report = applied
             }
         }
-    }
-
-    enum Compiled {
-        /// The files of the patch, and the links of each.
-        case compiled([PatchCompiler.Unit], [FileLinks])
-        /// The compiler's error lines, and the files that were compiled.
-        case failed([String], files: [String])
-    }
-
-    /// Compiles `paths`, and then, in rounds, the other changed files that the patch
-    /// needs: those linked to a file of the patch (FileLinks), and those with no links,
-    /// which a file gets when its patch is loaded. A file of the patch with types that
-    /// are new since the build, and a text that no loaded patch has, needs all of them.
-    private func compile(_ paths: [String], session: Session, directory: URL) throws -> Compiled {
-        let pool = Set(session.filesToCompile(for: paths))
-        var units: [PatchCompiler.Unit] = [], links: [FileLinks] = []
-        var everything = false
-        var next = Array(Set(paths)).sorted()
-        while !next.isEmpty {
-            let sources = try patchSources(next, session: session, directory: directory, startingAt: units.count)
-            switch try PatchCompiler(workspace: workspace).compile(sources, session: session, directory: directory, startingAt: units.count) {
-            case .failed(let errors): return .failed(errors, files: units.map(\.source.file) + next)
-            case .compiled(let compiled):
-                for unit in compiled {
-                    let fresh = FileLinks(unit)
-                    if fresh.definesNewTypes, workspace.currentLinks(of: unit.source.file) == nil { everything = true }
-                    links.append(fresh)
-                }
-                units += compiled
-            }
-            next = FileLinks.needed(from: pool.subtracting(units.map(\.source.file)), compiled: links, everything: everything,
-                                    known: workspace.currentLinks)
-        }
-        return .compiled(units, links)
-    }
-
-    /// The compiles of `files` for a patch: each with the command that compiles it and
-    /// the new files of its module as inputs. `index` numbers the first one's file list.
-    func patchSources(_ files: [String], session: Session, directory: URL, startingAt index: Int = 0) throws -> [PatchSource] {
-        try files.enumerated().map { offset, file in
-            guard let (command, inputs) = session.patchCommand(for: file) else {
-                throw SwapifyError("\(file) has no compile command. Run `\(session.runCommand)`.")
-            }
-            let list = directory.appendingPathComponent("\(index + offset).SwiftFileList")
-            return PatchSource(file: file, command: try command.adding(inputs, list: list),
-                               isNew: session.build.commands[file] == nil)
-        }
-    }
-
-    /// The files of `candidates` that have an error of their own in `errors`. A new file
-    /// that fails only for an error in another file is a file of the app all the same.
-    static func failingByThemselves(_ candidates: [String], errors: [String]) -> [String] {
-        candidates.filter { file in errors.contains { $0.hasPrefix(file + ":") } }
     }
 
     /// The error lines of failed compiles, without repeats, or their whole output.

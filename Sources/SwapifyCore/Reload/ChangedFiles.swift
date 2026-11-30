@@ -81,6 +81,18 @@ extension Session {
         return (command, inputs)
     }
 
+    /// The compiles of `files` for a patch: each with the command that compiles it and
+    /// the new files of its module as inputs. `index` numbers the first one's file list.
+    func patchSources(_ files: [String], directory: URL, startingAt index: Int = 0) throws -> [PatchSource] {
+        try files.enumerated().map { offset, file in
+            guard let (command, inputs) = patchCommand(for: file) else {
+                throw SwapifyError("\(file) has no compile command. Run `\(runCommand)`.")
+            }
+            let list = directory.appendingPathComponent("\(index + offset).SwiftFileList")
+            return PatchSource(file: file, command: try command.adding(inputs, list: list), isNew: build.commands[file] == nil)
+        }
+    }
+
     /// After a build for `platform`: the commands it printed, and an empty changed set. A
     /// new file that the build compiled has its own command now. A deleted file loses its
     /// command, so a file created again with its name borrows a fresh one. Returns the

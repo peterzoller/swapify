@@ -68,7 +68,7 @@ private struct Project {
     }
 }
 
-@Suite struct ChangedSetTests {
+@Suite struct ChangedFilesTests {
     @Test func everyReloadedFileAndEveryNewFileIsCompiled() {
         let project = Project()
         defer { project.remove() }
