@@ -9,10 +9,10 @@ public final class MCPServer {
     public static let legacyVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     static let instructions = """
-        swapify patches edited Swift files into the iOS app that `run` launched, in the simulator or on an iPhone, in about a second, \
-        without a rebuild. App state stays. After you edit Swift files, call `reload` with their paths, then \
-        check the returned screenshot and visible text. Use `ui` and `tap` to test behavior. If `reload` says \
-        the layout changed or a file is new, call `run` to rebuild.
+        swapify patches edited Swift files into the iOS or macOS app that `run` launched, in the simulator, on an \
+        iPhone or on this Mac, in about a second, without a rebuild. App state stays. After you edit Swift \
+        files, new files too, call `reload` with their paths, then check the returned screenshot and visible \
+        text. Use `ui` and `tap` to test behavior. If `reload` says an edit needs a rebuild, call `run`.
         """
 
     private let root: URL
@@ -26,17 +26,18 @@ public final class MCPServer {
     public func serve() {
         while let line = readLine(strippingNewline: true) {
             guard !line.isEmpty else { continue }
-            let reply: [String: Any]?
-            if let data = line.data(using: .utf8),
-               let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                reply = handle(message)
-            } else {
-                reply = error(id: nil, code: -32700, message: "Parse error")
-            }
-            if let reply, let data = try? JSONSerialization.data(withJSONObject: reply, options: [.withoutEscapingSlashes]) {
+            if let reply = reply(to: line), let data = try? JSONSerialization.data(withJSONObject: reply, options: [.withoutEscapingSlashes]) {
                 FileHandle.standardOutput.write(data + Data([0x0A]))
             }
         }
+    }
+
+    /// The reply to one line of input. Nil for a notification.
+    func reply(to line: String) -> [String: Any]? {
+        guard let message = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
+            return error(id: NSNull(), code: -32700, message: "Parse error")  // JSON-RPC: the id of a parse error is null
+        }
+        return handle(message)
     }
 
     /// Handles one JSON-RPC message. Returns nil for notifications.
@@ -98,7 +99,14 @@ public final class MCPServer {
              required: ["label"]),
         tool("screenshot", "Capture the app. Set full to capture the whole screen, including system alerts.",
              properties: ["full": ["type": "boolean", "description": "Capture the whole simulator or iPhone screen."]]),
-        tool("run", "Build the app with reload support and launch it where it ran last: the simulator, the iPhone that `swapify run --device` used, or this Mac after `swapify run --mac`. Use it first, and when reload asks for a rebuild."),
+        tool("run", """
+            Build the app with reload support and launch it. Without `target` it runs where it ran last, and \
+            the first time in the simulator. Use it first, and when reload asks for a rebuild.
+            """, properties: [
+                "target": ["type": "string", "enum": ["simulator", "device", "mac"],
+                           "description": "Where to run: the iOS simulator, the connected iPhone, or this Mac for a macOS app."],
+                "udid": ["type": "string", "description": "The simulator's UDID, or the iPhone's name or UDID when several are connected."],
+            ]),
         tool("status", "Check Xcode, the project, the build, the simulator or iPhone, and the running app."),
     ] }
 
@@ -153,9 +161,14 @@ public final class MCPServer {
             case "run":
                 let launcher = Launcher(workspace: workspace)
                 let session = workspace.loadSession()
-                let device = try agent.device.map { try Device.choose(Device.connected(), query: $0.udid) }
-                let mac = session.builtForMac
-                let (build, launch) = try launcher.run(udid: session.udid, deviceSet: session.deviceSet, device: device, mac: mac)
+                let named = arguments["target"] as? String
+                guard let target = named.map(Session.Platform.init(rawValue:)) ?? session.runningOn ?? session.builtFor ?? .simulator else {
+                    return failure("`target` is simulator, device or mac.")
+                }
+                let udid = arguments["udid"] as? String
+                let device = target == .device ? try Device.choose(Device.connected(), query: udid ?? agent.device?.udid) : nil
+                let (build, launch) = try launcher.run(udid: target == .simulator ? udid ?? session.udid : nil,
+                                                       deviceSet: session.deviceSet, device: device, mac: target == .mac)
                 let warmup = launch.warmup.map { $0.status == .live ? "Warm-up reload passed." : $0.summary } ?? ""
                 let notInTarget = BuildReport.notInTargetMessages(build.notInTarget).map { " " + $0 }.joined()
                 return ["content": [text("Built \(URL(fileURLWithPath: build.app).lastPathComponent) in \(build.ms) ms "
@@ -183,10 +196,14 @@ public final class MCPServer {
 
     private var serverInfo: [String: Any] { ["name": "swapify", "version": SwapifyInfo.version] }
 
+    /// A result. Revision 2026-07-28 gives each one `resultType` and the server's info;
+    /// the revisions before it have neither.
     private func result(id: Any, modern: Bool, _ body: [String: Any]) -> [String: Any] {
         var body = body
-        body["resultType"] = "complete"
-        if modern { body["_meta"] = ["io.modelcontextprotocol/serverInfo": serverInfo] }
+        if modern {
+            body["resultType"] = "complete"
+            body["_meta"] = ["io.modelcontextprotocol/serverInfo": serverInfo]
+        }
         return ["jsonrpc": "2.0", "id": id, "result": body]
     }
 

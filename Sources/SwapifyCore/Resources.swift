@@ -13,7 +13,9 @@ public enum Resources {
     }
 
     /// The simulator agent, with `device` the arm64 iOS one, or with `mac` the macOS one.
-    public static func agent(device: Bool = false, mac: Bool = false) throws -> URL {
+    /// A source checkout builds it when it is missing or older than its sources, unless
+    /// `build` is false: then that is an error, for a caller that only looks.
+    public static func agent(device: Bool = false, mac: Bool = false, build: Bool = true) throws -> URL {
         let name = mac ? "SwapifyAgent-macos.dylib" : device ? "SwapifyAgent-iphoneos.dylib" : "SwapifyAgent.dylib"
         let installed = prefix.appendingPathComponent("lib/swapify/" + name)
         if FileManager.default.fileExists(atPath: installed.path) { return installed }
@@ -24,6 +26,7 @@ public enum Resources {
             throw SwapifyError("SwapifyAgent.dylib is missing from \(installed.deletingLastPathComponent().path). Reinstall swapify.")
         }
         if isOutdated(built, sources: sources) {
+            guard build else { throw SwapifyError("The agent is not built yet. `swapify run` builds it.") }
             let result = try Shell.run([sourceRoot.appendingPathComponent("scripts/build-agent.sh").path])
             guard result.succeeded else { throw SwapifyError("Building the agent failed:\n\(result.output)") }
         }

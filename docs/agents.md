@@ -53,7 +53,7 @@ The server finds the project from its working directory: the nearest `swapify.js
 | `ui` | none | One line per visible element: traits, label, value, frame |
 | `tap` | `label`: accessibility label or identifier | The visible text after the tap |
 | `screenshot` | `full`: whole simulator screen | The image and its path |
-| `run` | none | Build and launch summary |
+| `run` | `target` (`simulator`, `device` or `mac`; without it, where the app ran last), `udid` | Build and launch summary |
 | `status` | none | The `swapify doctor` checks |
 
 ### Protocol versions
@@ -61,7 +61,7 @@ The server finds the project from its working directory: the nearest `swapify.js
 The server is dual-era:
 
 - A request with `io.modelcontextprotocol/protocolVersion` in `_meta` is served statelessly, per revision 2026-07-28. Results carry `resultType: "complete"` and `io.modelcontextprotocol/serverInfo`. `server/discover` lists the supported versions.
-- An `initialize` request selects the legacy semantics of 2025-11-25, 2025-06-18, 2025-03-26, or 2024-11-05.
+- An `initialize` request selects the legacy semantics of 2025-11-25, 2025-06-18, 2025-03-26, or 2024-11-05. Results of legacy requests have neither field.
 - An unknown modern version gets error `-32022` with the supported list.
 
 ## A loop that works

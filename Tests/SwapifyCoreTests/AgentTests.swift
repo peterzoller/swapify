@@ -79,6 +79,42 @@ import Testing
     }
 }
 
+@Suite struct LaunchTests {
+    /// An app with no accessibility elements, such as a game view: the fake agent's `ui`
+    /// has none. The launch must not wait for elements that never come.
+    @Test func anAppWithNoElementsIsReadyOnceItsAgentAnswers() throws {
+        let agent = try FakeAgent(token: "secret")
+        let workspace = Workspace(root: FileManager.default.temporaryDirectory.appendingPathComponent("swapify-\(UUID().uuidString)"))
+        let start = ContinuousClock.now
+        let ping = try Launcher(workspace: workspace).waitForApp(
+            Agent(port: agent.port, token: "secret"), bundleID: "app", seconds: 5, pause: 0.05, settle: .milliseconds(200)) { "timed out" }
+        #expect(ping.bundleID == "app")
+        #expect(ContinuousClock.now - start < .seconds(3))
+        _ = agent.lines()
+    }
+
+    /// The running copy of a macOS app is found by its executable's path.
+    @Test func quitsTheProcessesOfAnAppsExecutableFolder() throws {
+        let root = URL(fileURLWithPath: realPath(FileManager.default.temporaryDirectory.path)).appendingPathComponent("swapify-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("My (App)+.app/Contents/MacOS")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: folder.appendingPathComponent("sleeper").path)
+        let app = Process(), other = Process()
+        app.executableURL = folder.appendingPathComponent("sleeper")
+        app.arguments = ["100"]
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("log").path, contents: Data())
+        other.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+        other.arguments = ["-f", folder.appendingPathComponent("log").path]  // names the folder on its command line only
+        try app.run()
+        try other.run()
+        defer { other.terminate() }
+        Launcher.quitMacApp(executable: folder.path + "/")
+        app.waitUntilExit()
+        #expect(!app.isRunning && other.isRunning)
+    }
+}
+
 /// Accepts connections on 127.0.0.1 and answers like the agent: `auth`, then one reply
 /// per command. It closes a connection at the command after the first `answers`.
 private final class FakeAgent: @unchecked Sendable {

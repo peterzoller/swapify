@@ -44,17 +44,24 @@ public struct Doctor: Sendable {
             return Check(name: "Xcode", status: .failure, detail: "xcodebuild not found. Install Xcode and run xcode-select.")
         }
         let version = result.output.split(separator: "\n").joined(separator: ", ")
+        // "Xcode 27.2": swapify uses compiler and SwiftUI behavior of Xcode 26 and later.
+        let major = result.output.split(whereSeparator: { !$0.isNumber }).first.flatMap { Int($0) } ?? 0
+        guard major >= 26 else {
+            return Check(name: "Xcode", status: .failure, detail: "swapify needs Xcode 26 or later; this is \(version).")
+        }
         return Check(name: "Xcode", status: .ok, detail: version)
     }
 
     private func agentDylib() -> Check {
+        // A check looks, and does not build: in a source checkout the agent is built by `swapify run`.
         do {
-            let url = try Resources.agent()
-            _ = try Resources.agent(device: true)
-            _ = try Resources.agent(mac: true)
+            let url = try Resources.agent(build: false)
+            _ = try Resources.agent(device: true, build: false)
+            _ = try Resources.agent(mac: true, build: false)
             return Check(name: "Agent", status: .ok, detail: url.deletingLastPathComponent().path + " (simulator, device and macOS)")
         } catch {
-            return Check(name: "Agent", status: .failure, detail: "\(error)")
+            let notBuilt = "\(error)".contains("not built yet")
+            return Check(name: "Agent", status: notBuilt ? .warning : .failure, detail: "\(error)")
         }
     }
 
@@ -121,7 +128,7 @@ public struct Doctor: Sendable {
         }
         if ping.swiftUIRefresh != true {
             return Check(name: "App", status: .warning,
-                         detail: "\(ping.bundleID) runs, but this iOS version lacks the SwiftUI refresh symbols. Reloads apply; views redraw on their next update.")
+                         detail: "\(ping.bundleID) runs, but this version of \(session.runningOn == .mac ? "macOS" : "iOS") lacks the SwiftUI refresh symbols. Reloads apply; views redraw on their next update.")
         }
         let debugger = ping.traced.map { $0 ? ", a debugger is attached" : ", no debugger" } ?? ""
         return Check(name: "App", status: .ok, detail: "\(ping.bundleID), generation \(ping.generation)\(debugger)")

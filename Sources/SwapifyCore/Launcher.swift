@@ -130,21 +130,8 @@ public struct Launcher: Sendable {
         try simulator.launch(bundleID: bundleID, on: device, agent: agentDylib, port: session.port,
                              token: session.token ?? "", console: workspace.consoleLog)
 
-        // Wait for this app's agent, then for the first screen.
-        let agent = Agent(port: session.port, token: session.token)
-        let deadline = ContinuousClock.now + .seconds(20)
-        while true {
-            if let ping = try? agent.ping(), ping.bundleID == bundleID,
-               let ui = try? agent.send("ui", as: AgentUI.self), !(ui.elements ?? []).isEmpty {
-                guard (ping.protocol ?? 0) == agentProtocolVersion else {
-                    throw SwapifyError("The agent speaks protocol \(ping.protocol ?? 0), this CLI \(agentProtocolVersion). Reinstall swapify.")
-                }
-                break
-            }
-            guard ContinuousClock.now < deadline else {
-                throw SwapifyError("The app showed no UI within 20 s, or the agent did not start. See \(workspace.consoleLog.path)")
-            }
-            Thread.sleep(forTimeInterval: 0.2)
+        _ = try waitForApp(Agent(port: session.port, token: session.token), bundleID: bundleID, seconds: 20) {
+            "The agent did not start within 20 s. See \(workspace.consoleLog.path)"
         }
 
         var report = LaunchReport(udid: device, bundleID: bundleID, port: session.port,
@@ -201,32 +188,24 @@ public struct Launcher: Sendable {
         // Wait for this app's agent, then for the app to show a screen. A plain
         // connection: the device checks of Agent(session:) cost a second per try.
         let agent = Agent(port: session.port, host: session.host, token: session.token)
-        let deadline = ContinuousClock.now + .seconds(40)
-        var ping: AgentPing?
-        while true {
-            if let answer = try? agent.ping(), answer.bundleID == bundleID,
-               let ui = try? agent.send("ui", as: AgentUI.self), !(ui.elements ?? []).isEmpty {
-                guard (answer.protocol ?? 0) == agentProtocolVersion else {
-                    throw SwapifyError("The agent speaks protocol \(answer.protocol ?? 0), this CLI \(agentProtocolVersion). Reinstall swapify.")
-                }
-                ping = answer
-                break
-            }
+        let port = session.port, consolePID = session.consolePID
+        let ping = try waitForApp(agent, bundleID: bundleID, seconds: 40, pause: 0.3, check: {
             let console = (try? String(contentsOf: workspace.consoleLog, encoding: .utf8)) ?? ""
-            if let pid = session.consolePID, waitpid(pid, nil, WNOHANG) == pid {
+            if let consolePID, waitpid(consolePID, nil, WNOHANG) == consolePID {
                 throw SwapifyError("The app did not start on \(device.name):\n" + console.suffix(1500))
             }
-            guard ContinuousClock.now < deadline else {
-                let locked = (try? device.isLocked()) == true
-                throw SwapifyError(locked ? "\(device.name) locked while the app started. Unlock it, then run again."
-                                   : "The app showed no screen within 40 s, or the agent did not start. See \(workspace.consoleLog.path)")
+            // The port is free on the Mac, where it was chosen, but taken on the phone.
+            if console.contains("cannot listen on port \(port)") {
+                throw SwapifyError("Port \(port) is in use on \(device.name). Run `swapify run --device` again: it takes another port.")
             }
-            Thread.sleep(forTimeInterval: 0.3)
+        }) {
+            (try? device.isLocked()) == true ? "\(device.name) locked while the app started. Unlock it, then run again."
+                : "The agent did not start within 40 s. See \(workspace.consoleLog.path)"
         }
         var report = LaunchReport(udid: device.udid, bundleID: bundleID, port: session.port,
                                   console: workspace.consoleLog.path)
         report.device = device.name
-        report.traced = ping?.traced
+        report.traced = ping.traced
         report.warmup = try warmUp(session)
         return report
     }
@@ -247,7 +226,7 @@ public struct Launcher: Sendable {
         session.udid = nil
         session.deviceSet = nil
         let executable = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/MacOS").path + "/"
-        try Self.quitMacApp(executable: executable)
+        Self.quitMacApp(executable: executable)
         let agentDylib = try Resources.agent(mac: true)
         session.port = try Agent.freePort()
         session.generation = 0
@@ -261,33 +240,58 @@ public struct Launcher: Sendable {
                                   "--stdout", console, "--stderr", console, appPath])
         guard open.succeeded else { throw SwapifyError("Launching \(appPath) failed:\n\(open.output)") }
 
-        let agent = Agent(port: session.port, token: session.token)
-        let deadline = ContinuousClock.now + .seconds(20)
-        while true {
-            if let ping = try? agent.ping(), ping.bundleID == bundleID,
-               let ui = try? agent.send("ui", as: AgentUI.self), !(ui.elements ?? []).isEmpty {
-                guard (ping.protocol ?? 0) == agentProtocolVersion else {
-                    throw SwapifyError("The agent speaks protocol \(ping.protocol ?? 0), this CLI \(agentProtocolVersion). Reinstall swapify.")
-                }
-                break
-            }
-            guard ContinuousClock.now < deadline else {
-                throw SwapifyError("The app showed no window within 20 s, or the agent did not start. See \(console)")
-            }
-            Thread.sleep(forTimeInterval: 0.2)
+        _ = try waitForApp(Agent(port: session.port, token: session.token), bundleID: bundleID, seconds: 20) {
+            "The agent did not start within 20 s. See \(console)"
         }
         var report = LaunchReport(udid: "macOS", bundleID: bundleID, port: session.port, console: console)
         report.warmup = try warmUp(session)
         return report
     }
 
-    /// Quits this user's running copies of the app whose executables are in `executable`.
-    static func quitMacApp(executable: String) throws {
-        let found = try Shell.run(["/usr/bin/pgrep", "-U", String(getuid()), "-f", executable])
-        let pids = found.output.split(separator: "\n").compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
-        for pid in pids { kill(pid, SIGTERM) }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while pids.contains(where: { kill($0, 0) == 0 }), ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.1) }
+    /// Waits for this launch's agent to answer, then for the app's first screen: its
+    /// accessibility elements. An app that has none, such as a game view or a menu bar
+    /// app, is ready `settle` after its agent first answered. `check` runs between tries
+    /// and can throw, and `timedOut` is the message when no agent answers in `seconds`.
+    func waitForApp(_ agent: Agent, bundleID: String, seconds: Int, pause: TimeInterval = 0.2, settle: Duration = .seconds(3),
+                    check: () throws -> Void = {}, timedOut: () -> String) throws -> AgentPing {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        var answered: ContinuousClock.Instant?
+        while true {
+            if let ping = try? agent.ping(), ping.bundleID == bundleID {
+                guard (ping.protocol ?? 0) == agentProtocolVersion else {
+                    throw SwapifyError("The agent speaks protocol \(ping.protocol ?? 0), this CLI \(agentProtocolVersion). Reinstall swapify.")
+                }
+                let first = answered ?? .now
+                answered = first
+                let elements = (try? agent.send("ui", as: AgentUI.self))?.elements ?? []
+                if !elements.isEmpty || ContinuousClock.now - first > settle { return ping }
+            }
+            try check()
+            guard ContinuousClock.now < deadline else { throw SwapifyError(timedOut()) }
+            Thread.sleep(forTimeInterval: pause)
+        }
+    }
+
+    /// Quits the running copies of the app whose executables are in the folder
+    /// `executable`: found by the path of each process's executable, not by its command
+    /// line, which a debugger or a `tail` of the app's log has too. One that does not quit
+    /// in 5 s is killed.
+    static func quitMacApp(executable: String) {
+        var all = [pid_t](repeating: 0, count: 8192)
+        let count = Int(proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.size)))
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let pids = all.prefix(max(count, 0)).filter { pid in
+            let length = proc_pidpath(pid, &path, UInt32(path.count))
+            return pid != getpid() && length > 0
+                && String(decoding: path.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self).hasPrefix(executable)
+        }
+        for (signal, seconds) in [(SIGTERM, 5.0), (SIGKILL, 2.0)] {
+            let running = pids.filter { kill($0, 0) == 0 }
+            guard !running.isEmpty else { return }
+            for pid in running { kill(pid, signal) }
+            let deadline = Date().addingTimeInterval(seconds)
+            while running.contains(where: { kill($0, 0) == 0 }), Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        }
     }
 
     public static func developerModeOff(_ device: Device) -> String {
@@ -295,11 +299,14 @@ public struct Launcher: Sendable {
             + "restart the phone, then run again."
     }
 
-    /// Stops the `devicectl` that held the previous device app's console.
+    /// Stops the `devicectl` that held the previous device app's console. If this process
+    /// started it, as `swapify mcp` does, which lives on, this also waits for it: a child
+    /// that nobody waits for stays in the process table.
     static func stopConsole(_ pid: Int32?) {
         guard let pid, pid > 0,
               (try? Shell.run(["ps", "-p", String(pid), "-o", "command="]))?.output.contains("devicectl") == true
         else { return }
         kill(pid, SIGTERM)
+        for _ in 0..<40 where waitpid(pid, nil, WNOHANG) == 0 { Thread.sleep(forTimeInterval: 0.05) }
     }
 }

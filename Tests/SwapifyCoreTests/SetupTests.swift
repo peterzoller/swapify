@@ -64,4 +64,29 @@ import Testing
         #expect(Workspace.find(from: root.appendingPathComponent("Sources/File.swift"))?.root.lastPathComponent
                 == root.lastPathComponent)
     }
+
+    /// swapify moved, for example from a source checkout to Homebrew: `init` again points
+    /// the hook and the server at the new one.
+    @Test func aSecondInitUpdatesThePathOfSwapify() throws {
+        let old = Setup(root: root, command: "/old/checkout/.build/debug/swapify")
+        _ = try old.installClaudeHook()
+        _ = try old.installMCPServer()
+        #expect(try setup.installClaudeHook().action == .updated)
+        #expect(try setup.installMCPServer().action == .updated)
+        let hooks = try #require(try json(".claude/settings.json")["hooks"] as? [String: Any])
+        let postToolUse = try #require(hooks["PostToolUse"] as? [[String: Any]])
+        #expect(postToolUse.count == 1)
+        #expect((postToolUse[0]["hooks"] as? [[String: Any]])?.first?["command"] as? String == "/opt/homebrew/bin/swapify hook")
+        let server = try #require((try json(".mcp.json")["mcpServers"] as? [String: Any])?["swapify"] as? [String: Any])
+        #expect(server["command"] as? String == "/opt/homebrew/bin/swapify")
+    }
+
+    /// The project is a folder of a larger repository: `.git` is above it.
+    @Test func gitignoreIsWrittenInAProjectInsideARepository() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let project = root.appendingPathComponent("apps/ios")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        #expect(try Setup(root: project, command: "swapify").ignoreStateDirectory()?.action == .created)
+        #expect(try String(contentsOf: project.appendingPathComponent(".gitignore"), encoding: .utf8) == ".swapify/\n")
+    }
 }

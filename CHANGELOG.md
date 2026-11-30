@@ -6,6 +6,10 @@
 
 - The agent in a simulator or macOS app took commands from any process on the Mac, and from any web page: a browser sends a cross-origin `POST` to `127.0.0.1` without asking, and the agent skipped the lines it did not know and ran the rest. Such a request could load a library into the app or write a PNG over any file the app can write (#16). Every connection must now start with the token of the launch, as on an iPhone, and anything else closes it. The wire protocol is version 2.
 
+### Added
+
+- The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
+
 ### Changed
 
 - The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
@@ -45,6 +49,12 @@
 - In the simulator and on macOS, two methods of a class in another order, a method with another signature, and a property whose type changed to one with the same name in another type or module were not seen as layout changes (#21).
 - A type that moved to a new file and changed its layout in the same edit was not guarded on a device (#21).
 - A file written while the app was building got a copy "as built" of the text that the build may not have compiled (#21).
+- `swapify run` failed after 20 s for an app with no accessibility elements on its first screen, such as a game view or a menu bar app, though its agent answered (#29).
+- On macOS, `swapify run` looked for the app's running copy with `pgrep -f` and the app's path as a pattern: a path with `+` or `(` matched nothing or too much, a debugger or `tail` that named the path was quit too, and an app that did not quit stayed (#29). It is now found by its executable's path, and killed after 5 s.
+- `swapify mcp` left a `devicectl` in the process table at each run on an iPhone (#29).
+- When the agent's port was in use on the iPhone, the run waited 40 s and blamed the screen (#29).
+- `swapify init` did nothing for `.gitignore` when `.git` is in a folder above the project, and kept the path of a swapify that had moved in the hook and the MCP entry. `swapify doctor` built the agents in a source checkout, did not check for Xcode 26, and spoke of iOS for a macOS app (#29).
+- MCP results of legacy requests carried `resultType`, and a parse error had no `id` (#29).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).
@@ -69,6 +79,10 @@
 - `tap` selects a table or collection view cell, and taps controls that do not respond to accessibility activation, such as a navigation bar's back button.
 - Examples/Notes, a UIKit app built in code, and its end-to-end test, `scripts/e2e-uikit.py`. `make e2e` runs it after the SwiftUI one.
 
+### Added
+
+- The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
+
 ### Changed
 
 - The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
@@ -82,6 +96,10 @@
 - In an app without SwiftUI, `refresh` failed with "SwiftUI refresh symbols not found", and `ping` reported `swiftUIRefresh: false`.
 
 ## 0.1.3 (2026-11-27)
+
+### Added
+
+- The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
 
 ### Changed
 
@@ -105,6 +123,10 @@
 
 - In the simulator, a stored property added to a class the app was built with reloads instead of asking for a rebuild, for final and non-final classes, `@Observable` ones too. Objects the app already made keep their layout: the new property lives beside each object, starts at its initial value, and is released with the object. It moves into the object at the next build. A method added to or removed from a non-final class reloads too. Structs, enums, removed, renamed or retyped properties, `@Published` properties, and every layout change on an iPhone still need a rebuild. The reload says which properties live beside their objects (`sideFields`), and a refusal names the kind of the type whose layout changed (`changedKind`).
 
+### Added
+
+- The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
+
 ### Changed
 
 - The layout guard runs on the Mac before a patch is linked, on every platform. Before, a simulator or macOS patch was loaded first and checked in the app, so a patch that was then refused had already run `dlopen`: its Objective-C categories had replaced methods, and its types were registered (#19, #21). The check in the app stays as a second one. A reload that puts a class's new property in side storage builds one library, not two, and on macOS saves the scan of the first (#28).
@@ -118,6 +140,10 @@
 - A class whose superclass changed passed the layout guard when its field count and vtable size stayed the same. It now needs a rebuild.
 
 ## 0.1.1 (2026-11-26)
+
+### Added
+
+- The MCP `run` tool takes `target` (`simulator`, `device` or `mac`) and `udid`. Before, an MCP client could only run a project where it ran last, so a new macOS or iPhone project could not start from MCP (#29).
 
 ### Changed
 

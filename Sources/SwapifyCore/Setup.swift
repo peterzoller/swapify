@@ -59,9 +59,14 @@ public struct Setup: Sendable {
         return Change(file: Configuration.fileName, action: existing == nil ? .created : .updated)
     }
 
-    /// Adds `.swapify/` to `.gitignore` in a git repository.
+    /// Adds `.swapify/` to the project's `.gitignore`, in a git repository: the project's
+    /// folder, or one above it, has `.git`.
     public func ignoreStateDirectory() throws -> Change? {
-        guard FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) else { return nil }
+        var folder = root.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) {
+            guard folder.path != "/" else { return nil }
+            folder.deleteLastPathComponent()
+        }
         let file = root.appendingPathComponent(".gitignore")
         let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -78,14 +83,30 @@ public struct Setup: Sendable {
         var settings = try readJSONObject(path)
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
         var postToolUse = hooks["PostToolUse"] as? [[String: Any]] ?? []
-        let installed = postToolUse.contains { entry in
-            (entry["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String)?.contains("swapify") == true }
+        // A hook from an earlier `swapify init` can name a swapify that has moved since.
+        let wanted = "\(quoted(command)) hook"
+        let isOurs = { (hook: [String: Any]) in
+            (hook["command"] as? String).map { $0.hasSuffix("swapify hook") || $0.hasSuffix("swapify\" hook") } == true
         }
-        if installed { return Change(file: path, action: .unchanged) }
-        postToolUse.append([
-            "matcher": "Edit|Write|MultiEdit",
-            "hooks": [["type": "command", "command": "\(quoted(command)) hook", "timeout": 120]],
-        ])
+        var found = false, changed = false
+        for (index, entry) in postToolUse.enumerated() {
+            guard var commands = entry["hooks"] as? [[String: Any]] else { continue }
+            for (position, hook) in commands.enumerated() where isOurs(hook) {
+                found = true
+                if hook["command"] as? String != wanted {
+                    commands[position]["command"] = wanted
+                    changed = true
+                }
+            }
+            postToolUse[index]["hooks"] = commands
+        }
+        if found, !changed { return Change(file: path, action: .unchanged) }
+        if !found {
+            postToolUse.append([
+                "matcher": "Edit|Write|MultiEdit",
+                "hooks": [["type": "command", "command": wanted, "timeout": 120]],
+            ])
+        }
         hooks["PostToolUse"] = postToolUse
         settings["hooks"] = hooks
         return try writeJSONObject(settings, to: path)
@@ -97,7 +118,8 @@ public struct Setup: Sendable {
         let path = ".mcp.json"
         var config = try readJSONObject(path)
         var servers = config["mcpServers"] as? [String: Any] ?? [:]
-        if servers["swapify"] != nil { return Change(file: path, action: .unchanged) }
+        // As above: an entry from an earlier `swapify init` can name a swapify that has moved.
+        if (servers["swapify"] as? [String: Any])?["command"] as? String == command { return Change(file: path, action: .unchanged) }
         servers["swapify"] = ["command": command, "args": ["mcp"]]
         config["mcpServers"] = servers
         return try writeJSONObject(config, to: path)

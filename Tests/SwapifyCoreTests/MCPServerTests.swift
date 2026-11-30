@@ -66,4 +66,27 @@ import Testing
         let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String ?? ""
         #expect(text.contains("swapify init"))
     }
+
+    /// Only revision 2026-07-28 has `resultType` and the server's info in a result.
+    @Test func legacyResultsHaveNoModernFields() throws {
+        let legacy = try #require(server.handle(request("tools/list"))?["result"] as? [String: Any])
+        #expect(legacy["resultType"] == nil && legacy["_meta"] == nil)
+        let modern = try #require(server.handle(request("tools/list", params: ["_meta": modern]))?["result"] as? [String: Any])
+        #expect(modern["resultType"] as? String == "complete")
+    }
+
+    @Test func aParseErrorHasANullId() throws {
+        let reply = try #require(server.reply(to: "{not json"))
+        #expect(reply["id"] is NSNull)
+        #expect((reply["error"] as? [String: Any])?["code"] as? Int == -32700)
+    }
+
+    @Test func runTakesATarget() throws {
+        let reply = try #require(server.handle(request("tools/list", params: ["_meta": modern])))
+        let tools = try #require((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let run = try #require(tools.first { $0["name"] as? String == "run" })
+        let properties = try #require((run["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
+        #expect((properties["target"] as? [String: Any])?["enum"] as? [String] == ["simulator", "device", "mac"])
+        #expect(properties["udid"] != nil)
+    }
 }
