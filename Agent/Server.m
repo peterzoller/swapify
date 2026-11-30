@@ -6,9 +6,10 @@
 #include <sys/sysctl.h>
 #include <time.h>
 
-// Wire protocol: one command per line on 127.0.0.1:$SWAPIFY_PORT, one JSON
-// object per line back. See docs/protocol.md. On a device the agent listens on
-// every interface, and each connection must first send `auth $SWAPIFY_TOKEN`.
+// Wire protocol: one command per line on $SWAPIFY_PORT, one JSON object per line back.
+// See docs/protocol.md. Each connection must first send `auth $SWAPIFY_TOKEN`: any process
+// on the Mac, and any web page through a browser, can reach 127.0.0.1. A simulator or
+// macOS app listens on 127.0.0.1, a device app on every interface.
 
 double SWPNowMs(void) {
     struct timespec now;
@@ -93,8 +94,7 @@ static NSDictionary *handle(NSString *line) {
     return @{@"ok" : @NO, @"error" : [@"unknown command: " stringByAppendingString:line]};
 }
 
-#if !SWP_ON_MAC
-// device: SWAPIFY_TOKEN from the launch. Without it a device agent does not listen.
+// SWAPIFY_TOKEN from the launch. Without it the agent does not listen.
 static char *token;
 
 // The first line, read byte by byte so nothing after it is consumed, within 2 s in
@@ -123,7 +123,8 @@ static BOOL isToken(const char *given) {
     return difference == 0;
 }
 
-// device: a connection must start with `auth <token>`.
+// A connection must start with `auth <token>`. Anything else closes it, so the lines of
+// an HTTP request never reach `handle`.
 static BOOL authorize(int client) {
     char line[256];
     BOOL ok = readFirstLine(client, line, sizeof line) && strncmp(line, "auth ", 5) == 0 && isToken(line + 5);
@@ -132,28 +133,49 @@ static BOOL authorize(int client) {
     if (!ok) SWP_LOG("refused a connection without the session token\n");
     return ok;
 }
-#endif
+
+// The CLI writes a backslash as `\\`, a line feed as `\n` and a carriage return as `\r`,
+// so a command is one line whatever its text, such as a label of two lines.
+static NSString *unescaped(const char *line) {
+    NSMutableData *bytes = [NSMutableData dataWithCapacity:strlen(line)];
+    for (const char *p = line; *p; p++) {
+        char c = *p;
+        if (c == '\\' && p[1]) {
+            p++;
+            c = *p == 'n' ? '\n' : *p == 'r' ? '\r' : *p;
+        }
+        [bytes appendBytes:&c length:1];
+    }
+    return [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] ?: @"";
+}
 
 static void serve(int client) {
-#if !SWP_ON_MAC
+    // A peer that closed must not end the app with SIGPIPE, and one that stops sending or
+    // reading must not hold the accept loop: the agent serves one connection at a time.
+    int yes = 1;
+    struct timeval idle = {.tv_sec = 30}, slow = {.tv_sec = 10};
+    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes);
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &idle, sizeof idle);
+    setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &slow, sizeof slow);
     if (!authorize(client)) {
         close(client);
         return;
     }
-#endif
     FILE *io = fdopen(client, "r+");
-    char line[PATH_MAX + 64];
-    while (fgets(line, sizeof line, io)) {
+    char *line = NULL;
+    size_t capacity = 0;
+    while (getline(&line, &capacity, io) > 0) {  // a line of any length, such as `load-side` with many types
         line[strcspn(line, "\r\n")] = 0;
         @autoreleasepool {
-            NSString *command = @(line);
+            NSString *command = unescaped(line);
             NSString *reply = json([command hasPrefix:@"put "] ? receiveFile(io, [command substringFromIndex:4])
                                                                 : handle(command));
-            SWP_LOG("%s -> %.240s\n", line, reply.UTF8String);
+            SWP_LOG("%.400s -> %.240s\n", line, reply.UTF8String);
             fprintf(io, "%s\n", reply.UTF8String);
             fflush(io);
         }
     }
+    free(line);
     fclose(io);
 }
 
@@ -176,13 +198,13 @@ static void *listenLoop(void *unused) {
     struct sockaddr_in6 address = {.sin6_len = sizeof address, .sin6_family = AF_INET6, .sin6_port = htons(port),
                                    .sin6_addr = IN6ADDR_ANY_INIT};
     const char *where = "[::]";
+#endif
     const char *value = getenv("SWAPIFY_TOKEN");
     if (!value || !*value) {
         SWP_LOG("no SWAPIFY_TOKEN, so not listening\n");
         return NULL;
     }
     token = strdup(value);
-#endif
     if (port <= 0 || bind(fd, (void *)&address, sizeof address) || listen(fd, 4)) {
         SWP_LOG("cannot listen on port %d (set SWAPIFY_PORT)\n", port);
         return NULL;
@@ -191,6 +213,7 @@ static void *listenLoop(void *unused) {
     for (;;) {
         int client = accept(fd, NULL, NULL);
         if (client >= 0) serve(client);
+        else usleep(100 * 1000);  // out of file descriptors, for example: do not spin
     }
 }
 

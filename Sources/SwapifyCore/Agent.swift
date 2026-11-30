@@ -1,7 +1,7 @@
 import Foundation
 
 /// The wire protocol version this CLI speaks. See docs/protocol.md.
-public let agentProtocolVersion = 1
+public let agentProtocolVersion = 2
 
 public struct AgentPing: Decodable, Sendable {
     public var ok: Bool
@@ -69,14 +69,14 @@ public struct AgentTap: Decodable, Sendable {
 }
 
 /// A connection to SwapifyAgent inside the app: one command per line, one JSON
-/// object per line back. A simulator app listens on 127.0.0.1. A device app listens
-/// on the device, the CLI reaches it through the CoreDevice tunnel address, and each
-/// connection starts with `auth <token>`.
+/// object per line back. Each connection starts with `auth <token>`. A simulator or
+/// macOS app listens on 127.0.0.1. A device app listens on the device, and the CLI
+/// reaches it through the CoreDevice tunnel address.
 public struct Agent: Sendable {
     public var port: UInt16
     /// The device's CoreDevice tunnel address, or nil for a simulator app.
     public var host: String?
-    /// The session token a device agent asks for first.
+    /// The session token the agent asks for first.
     public var token: String?
     /// The device the app runs on, to explain a failure and to find a new tunnel address.
     public var device: Device?
@@ -162,26 +162,31 @@ public struct Agent: Sendable {
 
     private func exchange(_ command: String, payload: Data) throws -> String {
         guard let kept else { return try open().request(command, payload: payload) }
-        if let connection = kept.connection, let reply = try? connection.request(command, payload: payload) {
-            return reply
-        }
-        kept.connection = try open()
-        return try kept.connection!.request(command, payload: payload)
+        // A request that failed is never sent again: the app may have run it, and a second
+        // `load` or `tap` is not the same as one. The failed connection is dropped.
+        let connection = try kept.connection ?? open()
+        kept.connection = nil
+        let reply = try connection.request(command, payload: payload)
+        kept.connection = connection
+        return reply
     }
 
-    /// Connects, and on a device sends `auth`.
+    /// Connects and sends `auth`.
     private func open() throws -> Connection {
         let fd: Int32
         do { fd = try connectSocket() } catch { throw host == nil ? error : Unreachable() }
         let connection = Connection(fd: fd)
-        // A suspended app (in the background, or stopped in a debugger) never answers.
-        var timeout = timeval(tv_sec: 10, tv_usec: 0)
+        // A suspended app (in the background, or stopped in a debugger) never answers, and
+        // never reads. An app that went away must not end this process with SIGPIPE.
+        var timeout = timeval(tv_sec: 10, tv_usec: 0), yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         if let token {
             try writeAll(fd, Data("auth \(token)\n".utf8))
             guard let reply = try? connection.reader.line() else { throw SwapifyError("The app did not answer.") }
             guard reply.contains(#""ok":true"#) else {
-                throw SwapifyError("The agent refused the session token. Run `swapify run --device` again.")
+                throw SwapifyError("The agent refused the session token. Run `swapify run` again, with `--device` or `--mac` as before.")
             }
         }
         return connection
@@ -200,7 +205,7 @@ public struct Agent: Sendable {
         deinit { close(fd) }
 
         func request(_ command: String, payload: Data) throws -> String {
-            try writeAll(fd, Data((command + "\n").utf8) + payload)
+            try writeAll(fd, Data((Agent.escaped(command) + "\n").utf8) + payload)
             guard let reply = try? reader.line(), !reply.isEmpty else {
                 throw SwapifyError(
                     "The app did not answer. It crashed, or it is suspended: in the background or stopped in the debugger.")
@@ -209,10 +214,20 @@ public struct Agent: Sendable {
         }
     }
 
+    /// A command as one line: a backslash becomes `\\`, a line feed `\n` and a carriage
+    /// return `\r`. The agent reverses it. Without this, a label of two lines would be
+    /// two commands.
+    static func escaped(_ command: String) -> String {
+        guard command.contains(where: { $0 == "\\" || $0.isNewline }) else { return command }
+        return command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\r\n", with: "\\r\\n")
+            .replacingOccurrences(of: "\n", with: "\\n").replacingOccurrences(of: "\r", with: "\\r")
+    }
+
     private func connectSocket() throws -> Int32 {
         guard port != 0 else { throw SwapifyError("The app is not running with swapify. Run `swapify run`.") }
         guard let host else {
             let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw SwapifyError("Cannot open a socket: \(String(cString: strerror(errno)))") }
             var address = sockaddr_in()
             address.sin_family = sa_family_t(AF_INET)
             address.sin_port = port.bigEndian
@@ -237,6 +252,7 @@ public struct Agent: Sendable {
         }
         defer { freeaddrinfo(info) }
         let fd = socket(address.pointee.ai_family, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw SwapifyError("Cannot open a socket: \(String(cString: strerror(errno)))") }
         // A device that went away leaves the connect hanging, so wait 5 s at most.
         let flags = fcntl(fd, F_GETFL)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
@@ -258,6 +274,7 @@ public struct Agent: Sendable {
     /// host's network stack, so the app can listen on it.
     public static func freePort() throws -> UInt16 {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw SwapifyError("Cannot open a socket: \(String(cString: strerror(errno)))") }
         defer { close(fd) }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
@@ -278,6 +295,7 @@ private func writeAll(_ fd: Int32, _ data: Data) throws {
         var sent = 0
         while sent < buffer.count {
             let n = write(fd, buffer.baseAddress! + sent, buffer.count - sent)
+            if n < 0, errno == EINTR { continue }
             guard n > 0 else { throw SwapifyError("Cannot write to the agent") }
             sent += n
         }
@@ -298,6 +316,7 @@ private struct LineReader {
                 return line
             }
             let n = read(fd, &chunk, chunk.count)
+            if n < 0, errno == EINTR { continue }
             guard n > 0 else { throw SwapifyError("The agent closed the connection.") }
             buffer.append(contentsOf: chunk[0..<n])
         }

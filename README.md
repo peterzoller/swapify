@@ -76,7 +76,8 @@ A save that does not change the text does nothing. Ctrl-C stops the watch.
 | Start | `swapify run` | `swapify run --device` | `swapify run --mac` |
 | Which one | the last run's simulator if it is booted, then a booted one, then the newest iPhone; `--udid` picks one | the connected iPhone; `--udid <name or UDID>` picks one of several | this Mac; the app opens and takes focus |
 | Needs | an iOS 26 or later simulator | iOS 26 or later, paired with the Mac by cable or Wi-Fi, Developer Mode on, a signing team in the project | a macOS app target |
-| Connection | `127.0.0.1` | the CoreDevice tunnel, encrypted; the agent in the app accepts only the token of the current launch | `127.0.0.1` |
+| Connection | `127.0.0.1` | the CoreDevice tunnel, encrypted | `127.0.0.1` |
+| Who may connect | only a client with the token of the current launch | the same | the same |
 | A reload of a view file | about 0.5 s | about 1.3 s over Wi-Fi, including the screenshot coming back | about 0.8 s |
 
 On an iPhone, the app runs without a debugger. The screen stays on while the swapify-launched app runs, and locking the phone by hand still works. The phone must be unlocked for a reload.

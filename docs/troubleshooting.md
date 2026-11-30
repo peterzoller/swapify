@@ -45,4 +45,4 @@ Each `swapify run` picks its own port, so two projects can run side by side in o
 - **"Developer Mode is off."** Turn it on in Settings > Privacy & Security > Developer Mode, and restart the phone.
 - **"No iPhone is connected."** Connect it by cable, or keep it on the same Wi-Fi as the Mac, and pair it once in Xcode > Window > Devices and Simulators. Answer "Trust This Computer" on the phone. Several connected devices: pick one with `swapify run --device --udid <name or UDID>`.
 - **"The project has no signing team."** A device build signs the app with the project's own settings. In Xcode, select the app target, open Signing & Capabilities, and pick a Team. With a free Apple ID, also trust the developer on the phone in Settings > General > VPN & Device Management.
-- **"The agent refused the session token."** The app was launched by an earlier `swapify run --device`. Run it again.
+- **"The agent refused the session token."** The app was launched by an earlier `swapify run`. Run it again.

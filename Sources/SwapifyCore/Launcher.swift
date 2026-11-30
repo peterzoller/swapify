@@ -88,7 +88,7 @@ public struct Launcher: Sendable {
         Self.stopConsole(session.consolePID)
         session.deviceName = nil
         session.host = nil
-        session.token = nil
+        session.token = Session.newToken()
         session.signingIdentity = nil
         session.consolePID = nil
         let simulator = Simulator(deviceSet: deviceSet)
@@ -103,10 +103,10 @@ public struct Launcher: Sendable {
         session.generation = 0
         try workspace.save(session)
         try simulator.launch(bundleID: bundleID, on: device, agent: agentDylib, port: session.port,
-                             console: workspace.consoleLog)
+                             token: session.token ?? "", console: workspace.consoleLog)
 
         // Wait for this app's agent, then for the first screen.
-        let agent = Agent(port: session.port)
+        let agent = Agent(port: session.port, token: session.token)
         let deadline = ContinuousClock.now + .seconds(20)
         while true {
             if let ping = try? agent.ping(), ping.bundleID == bundleID,
@@ -206,7 +206,7 @@ public struct Launcher: Sendable {
         Self.stopConsole(session.consolePID)
         session.deviceName = nil
         session.host = nil
-        session.token = nil
+        session.token = Session.newToken()
         session.signingIdentity = nil
         session.consolePID = nil
         session.udid = nil
@@ -220,10 +220,11 @@ public struct Launcher: Sendable {
         try? FileManager.default.removeItem(at: workspace.consoleLog)
         let console = workspace.consoleLog.path
         let open = try Shell.run(["/usr/bin/open", "-n", "--env", "DYLD_INSERT_LIBRARIES=\(agentDylib.path)",
-                                  "--env", "SWAPIFY_PORT=\(session.port)", "--stdout", console, "--stderr", console, appPath])
+                                  "--env", "SWAPIFY_PORT=\(session.port)", "--env", "SWAPIFY_TOKEN=\(session.token ?? "")",
+                                  "--stdout", console, "--stderr", console, appPath])
         guard open.succeeded else { throw SwapifyError("Launching \(appPath) failed:\n\(open.output)") }
 
-        let agent = Agent(port: session.port)
+        let agent = Agent(port: session.port, token: session.token)
         let deadline = ContinuousClock.now + .seconds(20)
         while true {
             if let ping = try? agent.ping(), ping.bundleID == bundleID,

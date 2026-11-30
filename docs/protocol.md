@@ -2,30 +2,36 @@
 
 The CLI and the MCP server talk to `SwapifyAgent` inside the app over TCP on `127.0.0.1:$SWAPIFY_PORT`. The CLI picks a free port at each launch and stores it in `.swapify/session.json`.
 
-On a device the agent listens on every interface, and the CLI connects through the CoreDevice tunnel address, an encrypted link over the cable or the network. Each connection must start with `auth`; see below.
+On a device the agent listens on every interface, and the CLI connects through the CoreDevice tunnel address, an encrypted link over the cable or the network.
 
-Each request is one line of text. Each reply is one line of JSON. Every reply has `ok`, and failed replies have `error`. The current protocol version is 1. `ping` returns it, and the CLI refuses an agent with a different version.
+Each connection must start with `auth`; see below. After that, each request is one line of text and each reply is one line of JSON. Every reply has `ok`, and failed replies have `error`. The current protocol version is 2. `ping` returns it, and the CLI refuses an agent with a different version.
 
-## auth (device only)
+A request is one line whatever its text: the CLI writes a backslash as `\\`, a line feed as `\n` and a carriage return as `\r`, and the agent reverses it. So a label of two lines is one `tap` command, not a `tap` and a second command.
+
+The agent serves one connection at a time. It closes a connection that sends nothing for 30 s, and gives up on a reply that the client does not read within 10 s. The CLI waits 10 s for a reply, and it never sends a request again after a failure: the app may have run it.
+
+## auth
 
 ```text
 auth 0b02fbb3e53df5cd524edb054571099f
 {"ok":true}
 ```
 
-The token is `$SWAPIFY_TOKEN`, 128 random bits that the CLI makes at each launch and keeps in `.swapify/session.json` (mode 0600). The agent compares it in constant time. A wrong token gets `{"ok":false,"error":"not authorized"}` and the connection closes. So does a connection with no complete first line within 2 s, so a stranger cannot hold the agent's single accept loop. A device agent started without `SWAPIFY_TOKEN` does not listen.
+The token is `$SWAPIFY_TOKEN`, 128 random bits that the CLI makes at each launch and keeps in `.swapify/session.json` (mode 0600). The agent compares it in constant time. A wrong token gets `{"ok":false,"error":"not authorized"}` and the connection closes. So does any other first line, and a connection with no complete first line within 2 s, so a stranger cannot hold the agent's single accept loop. An agent started without `SWAPIFY_TOKEN` does not listen.
+
+The simulator and macOS agents need the token as much as the device agent does. They listen on `127.0.0.1`, which every process on the Mac can reach, and so can a web page: a browser sends a cross-origin `POST` to `127.0.0.1` without asking. Without the token, the body of such a request could `load` a library into the app. With it, the request's first line is not `auth`, and the connection closes.
 
 ## ping
 
 ```text
 ping
-{"ok":true,"protocol":1,"generation":3,"bundleID":"dev.hotreload.showcase","swiftUIRefresh":true}
+{"ok":true,"protocol":2,"generation":3,"bundleID":"dev.hotreload.showcase","swiftUIRefresh":true}
 ```
 
 `generation` counts applied patches since launch. `swiftUIRefresh` is false if the app uses SwiftUI and this iOS version lacks the SwiftUI symbols that `refresh` uses. An app without SwiftUI reports true. `device` is true on a device, and `traced` says whether a debugger is attached (`P_TRACED`):
 
 ```text
-{"ok":true,"protocol":1,"generation":0,"bundleID":"dev.swapify.habits","swiftUIRefresh":true,"device":true,"traced":false}
+{"ok":true,"protocol":2,"generation":0,"bundleID":"dev.swapify.habits","swiftUIRefresh":true,"device":true,"traced":false}
 ```
 
 ## put (device only)

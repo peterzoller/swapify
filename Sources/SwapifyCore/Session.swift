@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 /// What swapify knows about one running app. Stored in `.swapify/session.json`
 /// next to `swapify.json`.
@@ -17,7 +16,7 @@ public struct Session: Codable, Sendable {
     public var consolePID: Int32?
     /// A device app: the CoreDevice tunnel address the agent is reached on.
     public var host: String?
-    /// A device app: the token its agent asks for. A new random one per launch.
+    /// The token the app's agent asks for. A new random one per launch.
     public var token: String?
     public var generation = 0
     /// Source file path -> the swift-frontend command that compiled it.
@@ -37,11 +36,12 @@ public struct Session: Codable, Sendable {
         deviceName != nil ? "swapify run --device" : builtForMac ? "swapify run --mac" : "swapify run"
     }
 
-    /// A random 128-bit token, as 32 hex digits.
+    /// A random 128-bit token, as 32 hex digits. The system generator is cryptographically
+    /// secure on Apple platforms and cannot fail.
     public static func newToken() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return bytes.map { String(format: "%02x", $0) }.joined()
+        var generator = SystemRandomNumberGenerator()
+        return (0..<2).map { _ in String(UInt64.random(in: .min ... .max, using: &generator), radix: 16) }
+            .map { String(repeating: "0", count: 16 - $0.count) + $0 }.joined()
     }
 
     /// Missing keys keep their defaults, so files from older versions load.
@@ -104,7 +104,7 @@ public struct Workspace: Sendable {
         return (try? JSONDecoder().decode(Session.self, from: data)) ?? Session()
     }
 
-    /// Writes the session readable by its owner only (mode 0600): it can hold a device token.
+    /// Writes the session readable by its owner only (mode 0600): it holds the agent's token.
     public func save(_ session: Session) throws {
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()

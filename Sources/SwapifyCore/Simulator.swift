@@ -60,12 +60,12 @@ public struct Simulator: Sendable {
     }
 
     /// Launches the app with the agent inserted. Terminates a running copy.
-    public func launch(bundleID: String, on udid: String, agent: URL, port: UInt16, console: URL) throws {
+    public func launch(bundleID: String, on udid: String, agent: URL, port: UInt16, token: String, console: URL) throws {
         try check(Shell.run(
             simctl(["launch", "--terminate-running-process", "--stdout=\(console.path)",
                     "--stderr=\(console.path)", udid, bundleID]),
             environment: ["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES": agent.path,
-                          "SIMCTL_CHILD_SWAPIFY_PORT": String(port)]), "launch")
+                          "SIMCTL_CHILD_SWAPIFY_PORT": String(port), "SIMCTL_CHILD_SWAPIFY_TOKEN": token]), "launch")
     }
 
     /// A full-screen capture, including the status bar and system alerts.

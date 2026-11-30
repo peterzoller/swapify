@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+### Security
+
+- The agent in a simulator or macOS app took commands from any process on the Mac, and from any web page: a browser sends a cross-origin `POST` to `127.0.0.1` without asking, and the agent skipped the lines it did not know and ran the rest. Such a request could load a library into the app or write a PNG over any file the app can write (#16). Every connection must now start with the token of the launch, as on an iPhone, and anything else closes it. The wire protocol is version 2.
+
+### Fixed
+
+- A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
+- A command longer than 1,088 bytes was cut in two (#17).
+- The app ended with `SIGPIPE` when the CLI went away before it read a reply, and `swapify watch` and `swapify mcp` ended the same way when the app went away (#17).
+- After a reply that did not arrive, a device reload sent the same `load` again on a new connection (#17).
+- A client that stopped sending, or stopped reading, held the agent for every later command (#17).
+
 ## 0.2.0 (2026-11-29)
 
 ### Added

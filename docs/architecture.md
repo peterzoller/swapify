@@ -73,7 +73,7 @@ Measured on a SwiftUI view file: compile 230 ms, link 210 ms.
 `SwapifyAgent.dylib` is inserted at launch with `SIMCTL_CHILD_DYLD_INSERT_LIBRARIES`. `simctl` passes `SIMCTL_CHILD_*` variables into the app without the prefix. The agent's constructor:
 
 1. Reads the symbol table of every image in the app bundle directory, local symbols included. Xcode 16 and later builds Debug apps as a stub executable plus `<App>.debug.dylib`, and both are in that directory.
-2. Starts a thread that serves the line protocol ([protocol.md](protocol.md)) on `127.0.0.1:$SWAPIFY_PORT`. The CLI picks a free port per launch. Simulator apps share the host's network stack.
+2. Starts a thread that serves the line protocol ([protocol.md](protocol.md)) on `127.0.0.1:$SWAPIFY_PORT`. The CLI picks a free port per launch. Simulator apps share the host's network stack, so every process on the Mac can reach that port: each connection must first send the launch's token (`SWAPIFY_TOKEN`).
 
 On `load <path>` the agent runs `dlopen`, then sections 4 to 6 in order, before any patch code can run.
 

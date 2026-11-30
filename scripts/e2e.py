@@ -10,6 +10,7 @@ generated Showcase.xcodeproj then needs a signing team.
 import json
 import os
 import select
+import socket
 import subprocess
 import sys
 
@@ -54,6 +55,22 @@ def tap(label):
     return subprocess.run([swapify, "tap", label], cwd=example, capture_output=True).returncode == 0
 
 
+def without_token(lines):
+    """Sends `lines` to the app's agent on a connection that does not start with the
+    session token, as another process on the Mac or a web page could. Returns the reply."""
+    session = json.load(open(os.path.join(example, ".swapify", "session.json")))
+    with socket.create_connection(("127.0.0.1", session["port"]), timeout=5) as connection:
+        connection.sendall(lines.encode())
+        connection.settimeout(5)
+        reply = b""
+        try:
+            while chunk := connection.recv(4096):
+                reply += chunk
+        except OSError:
+            pass
+    return reply.decode()
+
+
 def watch_reload(path, old, new):
     """Starts `swapify watch`, saves the edit as Xcode does (write, then rename), and
     returns the first reload that the watch prints."""
@@ -91,6 +108,13 @@ try:
     run = cli("run", *sys.argv[1:])
     check("build, launch and warm-up", run.get("launch", {}).get("warmup", {}).get("status") == "live", run)
     built_probe = [label for label in labels() if label.endswith(".Probe")]
+
+    if "--device" not in sys.argv:  # a device agent is not reachable from 127.0.0.1
+        stolen = os.path.join(example, ".swapify", "stolen.png")
+        reply = without_token("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\n\r\n"
+                              f"ping\nsnapshot {stolen}\n")
+        check("a connection without the token is refused",
+              "not authorized" in reply and reply.count("\n") == 1 and not os.path.exists(stolen), reply)
 
     edit(list_view, '.navigationTitle("Today")', '.navigationTitle("Inbox")')
     result = cli("reload", list_view)
@@ -184,6 +208,15 @@ try:
     shown = labels()
     check("ui answers with an empty bar on screen", result["status"] == "live" and "Watched" in shown,
           {"reload": result, "ui": shown})
+
+    # A label of two lines is one command, and the whole label chooses the element.
+    edit(list_view, "Text(item.title)", 'Text("Now\\n" + item.title)')
+    result = cli("reload", list_view)
+    label = "Now\nRefresh SwiftUI"
+    tapped = subprocess.run([swapify, "tap", label], cwd=example, capture_output=True, text=True)
+    check("a label of two lines taps its element", result["status"] == "live" and tapped.returncode == 0 and label in tapped.stdout,
+          {"reload": result, "tap": tapped.stdout + tapped.stderr})
+    edit(list_view, 'Text("Now\\n" + item.title)', "Text(item.title)")
 
     edit(list_view, "    let model: TaskModel\n", "    let model: TaskModel\n    let extra = 1\n")
     result = cli("reload", list_view)

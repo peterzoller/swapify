@@ -14,7 +14,7 @@
 // the comments call "device".
 #define SWP_ON_MAC (TARGET_OS_SIMULATOR || TARGET_OS_OSX)
 
-#define SWP_PROTOCOL_VERSION 1
+#define SWP_PROTOCOL_VERSION 2
 #define SWP_LOG(...) fprintf(stderr, "[swapify] " __VA_ARGS__)
 
 double SWPNowMs(void);
