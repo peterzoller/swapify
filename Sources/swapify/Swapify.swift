@@ -6,7 +6,7 @@ import SwapifyCore
 struct Swapify: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "swapify",
-        abstract: "Agentic hot reload for iOS apps: patch Swift edits into the running app, in the simulator or on an iPhone.",
+        abstract: "Agentic hot reload for iOS and macOS apps: patch Swift edits into the running app, in the simulator, on an iPhone or on the Mac.",
         discussion: """
             Start with `swapify init` in your project directory, then `swapify run`. \
             After that, `swapify reload <File.swift>` makes an edit live in about a second.
@@ -81,7 +81,7 @@ extension Swapify {
 
     struct Run: ParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Build the app with reload support and launch it in the simulator, or on an iPhone.")
+            abstract: "Build the app with reload support and launch it in the simulator, on an iPhone, or on this Mac.")
 
         @Flag(help: "Run on the connected iPhone instead of the simulator. No debugger is attached.")
         var device = false
@@ -168,7 +168,7 @@ extension Swapify {
             let workspace = try currentWorkspace()
             let session = workspace.loadSession()
             guard session.port != 0, !session.commands.isEmpty else {
-                throw ValidationError("No app is running. Run `swapify run` or `swapify run --device` first.")
+                throw ValidationError("No app is running. Run `swapify run` first, with `--device` or `--mac` for an iPhone or a macOS app.")
             }
             var watcher = Watcher(files: Array(session.commands.keys) + Array(session.borrowed.keys),
                                   root: workspace.root.path)
@@ -261,7 +261,7 @@ extension Swapify {
 
     struct Doctor: ParsableCommand {
         static let configuration = CommandConfiguration(
-            abstract: "Check Xcode, the project, the build, the simulator or iPhone, and the running app.")
+            abstract: "Check Xcode, the project, the build, the simulator or iPhone, and the running app. It changes nothing.")
 
         @OptionGroup var output: OutputOptions
 

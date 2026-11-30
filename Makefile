@@ -1,7 +1,7 @@
 PREFIX ?= /usr/local
 SWIFT_FLAGS ?=
 
-.PHONY: all build agent install uninstall test e2e clean
+.PHONY: all build agent install uninstall test e2e e2e-mac clean
 
 all: build
 
@@ -30,6 +30,11 @@ e2e: agent
 	swift build
 	python3 -I scripts/e2e.py
 	python3 -I scripts/e2e-uikit.py
+
+# Not a part of `e2e`: the macOS example opens on this Mac and takes focus.
+e2e-mac: agent
+	swift build
+	python3 -I scripts/e2e-mac.py
 
 clean:
 	rm -rf .build

@@ -23,7 +23,7 @@ The Claude Code hook reloads every Swift file you edit and reports one of these:
 
 - **Live.** The message gives a screenshot path and the visible text. Read the screenshot when the change is visual.
 - **Does not compile.** The message lists the errors. The app still runs the previous code. Fix the errors.
-- **Needs a rebuild.** The edit changed a type's layout. Run the command the message names: `swapify run`, `swapify run --device` on an iPhone, or `swapify run --mac` for a macOS app. App state resets.
+- **Needs a rebuild.** The edit changed a type's layout, or something else a reload cannot patch. The message says what. Run the command it names: `swapify run`, `swapify run --device` on an iPhone, or `swapify run --mac` for a macOS app. App state resets.
 - **Not part of the build.** The file is not in the app, and neither its folder nor a folder above it has an app file. A new file next to app files reloads like any other file.
 - **The app did not answer.** It crashed, or it is in the background. Run `swapify run --no-build`.
 
@@ -39,10 +39,19 @@ The MCP tools `ui`, `tap`, and `screenshot` do the same, and `tap` returns the v
 
 ## What needs a rebuild
 
-- Adding, removing, renaming, or retyping a stored property of a type that existed at the last build. Types you created since then may change.
-- Adding or removing a method of a non-final class.
+Types that existed at the last build keep their layout. Types you created since then may change freely.
+
+- A stored property of a struct or an enum: added, removed, renamed, or retyped. An enum's cases.
+- A stored property of a class: removed, renamed, or retyped. One added without an initial value, a `weak` or `unowned` one, a `@Published` one, or one of a generic class.
+- On an iPhone: any stored property change, a method added to or removed from a non-final class, and a new `@objc` method or property.
 - A deleted file.
 - Resources, `Info.plist`, entitlements, or package dependencies.
+
+In the simulator and on macOS these reload without a rebuild:
+
+- A stored property with an initial value, added to a class (`@Observable` too). It lives beside each existing object until the next build, and the reload names it.
+- A method added to or removed from a non-final class.
+- A new file, and a new `@objc` method such as an action.
 
 These reload, but objects that exist keep their old values:
 

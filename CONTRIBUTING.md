@@ -8,7 +8,7 @@
 | `Sources/swapify` | The command-line interface |
 | `Agent` | The in-app agent, Objective-C, built by `scripts/build-agent.sh` |
 | `Tests/SwapifyCoreTests` | Unit tests (Swift Testing) |
-| `Examples/Showcase` | A SwiftUI app with a local package, used by the end-to-end test |
+| `Examples/Showcase`, `Notes`, `Desk` | A SwiftUI app with a local package, a UIKit app, and a macOS app, used by the end-to-end tests |
 | `docs` | Architecture, protocol, agents, troubleshooting, and research |
 
 ## Develop
@@ -16,12 +16,21 @@
 ```sh
 swift build            # the CLI; it builds the agent on demand from a source checkout
 make test              # unit tests
-make e2e               # the whole pipeline against Examples/Showcase in a simulator
+make e2e               # the whole pipeline against Examples/Showcase (SwiftUI) and Examples/Notes (UIKit) in a simulator
+make e2e-mac           # the same against Examples/Desk on this Mac; its window opens and takes focus
 ```
 
-`make e2e` needs `xcodegen` to generate the example project. It uses the booted simulator or boots the newest iPhone. Pass a device with `python3 -I scripts/e2e.py --udid <UDID>`.
+`make e2e` needs `xcodegen` to generate the example projects. It uses the booted simulator or boots the newest iPhone. Pass a device with `python3 -I scripts/e2e.py --udid <UDID>`, and run on the connected iPhone with `--device`.
 
-Run the end-to-end test after any change to `Agent/` or the patch pipeline, and on every new Xcode or iOS version.
+Run the end-to-end tests after any change to `Agent/` or the patch pipeline, and on every new Xcode or iOS version. Give a fix its own check there, and see the check fail before the fix.
+
+For a change to an IR rewriter (`MetadataSlots`, `PatchBinder`, `SideFields`, `LayoutGuard`), also run the golden tests. They compare the rewriters' output for whole files of real apps with what it was, so a change shows up as a diff, intended or not:
+
+```sh
+make e2e                                                    # leaves patches in Examples/*/.swapify
+mkdir corpus && cp -R Examples/Showcase/.swapify corpus/Showcase
+SWAPIFY_GOLDEN=$PWD/corpus swift test --filter Golden       # the first run records, later runs compare
+```
 
 ## A new iOS version
 
