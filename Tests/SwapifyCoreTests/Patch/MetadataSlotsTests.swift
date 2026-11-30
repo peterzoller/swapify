@@ -15,15 +15,15 @@ private let simulatorSDK: String? = {
 struct MetadataSlotsTests {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("swapify-slots-\(UUID().uuidString)")
 
-    func compile(_ source: String) throws -> (ir: String, command: [String]) {
+    func compile(_ source: String) throws -> (ir: String, command: CompileCommand) {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let file = root.appendingPathComponent("View.swift").path
         try source.write(toFile: file, atomically: true, encoding: .utf8)
         let frontend = try Shell.run(["xcrun", "--find", "swift-frontend"]).output.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = [frontend, "-frontend", "-c", "-primary-file", file, "-module-name", "App",
+        let command: CompileCommand = [frontend, "-frontend", "-c", "-primary-file", file, "-module-name", "App",
                        "-target", "arm64-apple-ios27.0-simulator", "-sdk", simulatorSDK!,
                        "-enable-implicit-dynamic", "-Onone", "-parse-as-library"]
-        let run = try Shell.run(FrontendCommand.patchIR(command, primary: file, output: file + ".ll"))
+        let run = try Shell.run(command.patchIR(primary: file, output: file + ".ll"))
         try #require(run.succeeded, "\(run.output)")
         return (try String(contentsOfFile: file + ".ll", encoding: .utf8), command)
     }
@@ -56,7 +56,7 @@ struct MetadataSlotsTests {
 
         let path = root.appendingPathComponent("slots.ll").path
         try rewritten.write(toFile: path, atomically: true, encoding: .utf8)
-        let object = try Shell.run(FrontendCommand.compileIR(command, ir: path, output: path + ".o"))
+        let object = try Shell.run(command.compileIR(path, output: path + ".o"))
         #expect(object.succeeded, "\(object.output.prefix(1500))")
     }
 
@@ -71,7 +71,7 @@ struct MetadataSlotsTests {
         #expect(!after.contains("VMf\", i32 0, i32"), "\(after)")
         let path = root.appendingPathComponent("slots.ll").path
         try rewritten.write(toFile: path, atomically: true, encoding: .utf8)
-        let object = try Shell.run(FrontendCommand.compileIR(command, ir: path, output: path + ".o"))
+        let object = try Shell.run(command.compileIR(path, output: path + ".o"))
         #expect(object.succeeded, "\(object.output.prefix(1500))")
         return after
     }

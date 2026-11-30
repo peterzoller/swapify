@@ -97,7 +97,7 @@ public struct Reloader: Sendable {
         // To objects: the IR gets metadata slots (MetadataSlots), and clang compiles it.
         let objects = try Shell.parallelMap(units) { unit in
             try MetadataSlots.rewrite(unit.ir).write(toFile: unit.stem + ".slots.ll", atomically: false, encoding: .utf8)
-            return try Shell.run(FrontendCommand.compileIR(unit.source.command, ir: unit.stem + ".slots.ll", output: unit.stem + ".o"))
+            return try Shell.run(unit.source.command.compileIR(unit.stem + ".slots.ll", output: unit.stem + ".o"))
         }
         if let failure = objects.first(where: { !$0.succeeded }) {
             report.errors = ["Compiling the patch failed:", failure.output]
@@ -106,7 +106,7 @@ public struct Reloader: Sendable {
         report.timings.compile = milliseconds(since: start)
 
         let dylib = directory.appendingPathComponent("patch.dylib")
-        let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".o" }, output: dylib.path))
+        let link = try Shell.run(units[0].source.command.link(objects: units.map { $0.stem + ".o" }, output: dylib.path))
         guard link.succeeded else {
             report.errors = ["Linking the patch failed:", link.output]
             return (report, false)
@@ -163,7 +163,7 @@ public struct Reloader: Sendable {
         let sideStart = ContinuousClock.now
         // The edit's SIL names the class and member of each vtable call.
         let compiled = try Shell.parallelMap(units) { unit in
-            try Shell.run(FrontendCommand.patchSIL(unit.source.command, primary: unit.source.file, output: unit.stem + ".sil")).succeeded
+            try Shell.run(unit.source.command.patchSIL(primary: unit.source.file, output: unit.stem + ".sil")).succeeded
         }
         guard compiled.allSatisfy({ $0 }) else { return refused }
         let files = try units.map { unit in
@@ -190,7 +190,7 @@ public struct Reloader: Sendable {
             }
             let objects = try Shell.parallelMap(Array(zip(texts, units))) { text, unit in
                 try MetadataSlots.rewrite(text).write(toFile: unit.stem + ".side.ll", atomically: false, encoding: .utf8)
-                return try Shell.run(FrontendCommand.compileIR(unit.source.command, ir: unit.stem + ".side.ll", output: unit.stem + ".side.o"))
+                return try Shell.run(unit.source.command.compileIR(unit.stem + ".side.ll", output: unit.stem + ".side.o"))
             }
             if let failure = objects.first(where: { !$0.succeeded }) {
                 report.status = .failed
@@ -200,7 +200,7 @@ public struct Reloader: Sendable {
             report.timings.compile += milliseconds(since: sideStart)
             // Another path than a patch that was loaded and refused: dlopen knows that one.
             let dylib = directory.appendingPathComponent("side.dylib")
-            let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".side.o" }, output: dylib.path))
+            let link = try Shell.run(units[0].source.command.link(objects: units.map { $0.stem + ".side.o" }, output: dylib.path))
             guard link.succeeded else {
                 report.status = .failed
                 report.errors = ["Linking the side-field patch failed:", link.output]
@@ -230,7 +230,7 @@ public struct Reloader: Sendable {
                 throw SwapifyError("\(file) has no compile command. Run `\(session.runCommand)`.")
             }
             let list = directory.appendingPathComponent("\(index + offset).SwiftFileList")
-            return PatchSource(file: file, command: try FrontendCommand.adding(inputs, to: command, list: list),
+            return PatchSource(file: file, command: try command.adding(inputs, list: list),
                                isNew: session.commands[file] == nil)
         }
     }

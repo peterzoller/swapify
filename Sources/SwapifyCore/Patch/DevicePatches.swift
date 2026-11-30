@@ -68,7 +68,7 @@ struct DevicePatches {
         let compileTime = milliseconds(since: start)
 
         let dylib = directory.appendingPathComponent("patch.dylib")
-        let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: paths, output: dylib.path))
+        let link = try Shell.run(units[0].source.command.link(objects: paths, output: dylib.path))
         guard link.succeeded else { throw SwapifyError("Linking the patch failed:\n\(link.output)") }
         let sign = try Shell.run(["codesign", "--force", "--sign", identity, dylib.path])
         guard sign.succeeded else { throw SwapifyError("Signing the patch failed:\n\(sign.output)") }
@@ -77,11 +77,11 @@ struct DevicePatches {
 
     /// Binds one module to the app's exports, keeping the definitions in `keep`, and
     /// compiles the bound IR to `<stem>.o`. Returns the object's path.
-    func object(from module: IRModule, stem: String, command: [String], exports: Set<String>,
+    func object(from module: IRModule, stem: String, command: CompileCommand, exports: Set<String>,
                 keep: Set<String>) throws -> String {
         try PatchBinder.bind(module, exports: exports, keep: keep).ir
             .write(toFile: stem + ".bound.ll", atomically: false, encoding: .utf8)
-        let object = try Shell.run(FrontendCommand.compileIR(command, ir: stem + ".bound.ll", output: stem + ".o"))
+        let object = try Shell.run(command.compileIR(stem + ".bound.ll", output: stem + ".o"))
         guard object.succeeded else { throw SwapifyError("Compiling the bound patch failed:\n\(object.output)") }
         return stem + ".o"
     }

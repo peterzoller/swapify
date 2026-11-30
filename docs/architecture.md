@@ -58,13 +58,13 @@ The cost is one runtime call per function call: 7% in a call-heavy micro benchma
 
 ## 2. Patch build
 
-`swapify reload File.swift` compiles that file, and the other files changed since the last build that its patch needs (section 11). Each compile rewrites the build's own frontend command for its file (`FrontendCommand.patch`), and they run in parallel:
+`swapify reload File.swift` compiles that file, and the other files changed since the last build that its patch needs (section 11). Each compile rewrites the build's own frontend command for its file (`CompileCommand.patch`), and they run in parallel:
 
 - The file stays the only `-primary-file`. Other primary files of the same batch job become plain inputs.
 - `-o`, `-emit-*-path`, `-serialize-diagnostics-path`, `-index-*`, and the supplementary output file map are dropped, and a new `-o` is added.
 - The file keeps its path. The mangled name of a `private` declaration contains a discriminator derived from the file name, so the patch's `private` symbols match the app's.
 
-Each file compiles to LLVM IR, without debug info (`FrontendCommand.patchIR`), which gets metadata slots (section 5), and the clang next to `swift-frontend` compiles the IR to an object. On a SwiftUI view file that costs about 30 ms more than compiling straight to an object. The objects are linked into one dylib with the same clang, as `-dynamiclib -undefined dynamic_lookup`. References to the rest of the app stay undefined and bind to the running process at `dlopen`. The linker signs the dylib ad hoc, which the simulator accepts. Every attempt gets a new directory, because `dlopen` of a path that is already loaded returns the old image.
+Each file compiles to LLVM IR, without debug info (`CompileCommand.patchIR`), which gets metadata slots (section 5), and the clang next to `swift-frontend` compiles the IR to an object. On a SwiftUI view file that costs about 30 ms more than compiling straight to an object. The objects are linked into one dylib with the same clang, as `-dynamiclib -undefined dynamic_lookup`. References to the rest of the app stay undefined and bind to the running process at `dlopen`. The linker signs the dylib ad hoc, which the simulator accepts. Every attempt gets a new directory, because `dlopen` of a path that is already loaded returns the old image.
 
 Measured on a SwiftUI view file: compile 230 ms, link 210 ms.
 

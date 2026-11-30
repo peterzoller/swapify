@@ -15,12 +15,6 @@ public struct Session: Codable, Sendable {
             else { return nil }
         }
 
-        /// The platform of a compile command, or nil if it does not say.
-        init?(command: [String]) {
-            guard let index = command.firstIndex(of: "-target"), index + 1 < command.count else { return nil }
-            self.init(target: command[index + 1])
-        }
-
         var runCommand: String { self == .device ? "swapify run --device" : self == .mac ? "swapify run --mac" : "swapify run" }
         var name: String { self == .device ? "a device" : self == .mac ? "macOS" : "the simulator" }
     }
@@ -42,7 +36,7 @@ public struct Session: Codable, Sendable {
     public var token: String?
     public var generation = 0
     /// Source file path -> the swift-frontend command that compiled it.
-    public var commands: [String: [String]] = [:]
+    public var commands: [String: CompileCommand] = [:]
     /// A file the build did not compile -> the compiled file whose command it borrows.
     public var borrowed: [String: String] = [:]
     /// Files reloaded since the last build, in the order of their first reload.
@@ -84,7 +78,7 @@ public struct Session: Codable, Sendable {
         host = try container.decodeIfPresent(String.self, forKey: .host)
         token = try container.decodeIfPresent(String.self, forKey: .token)
         generation = try container.decodeIfPresent(Int.self, forKey: .generation) ?? 0
-        commands = try container.decodeIfPresent([String: [String]].self, forKey: .commands) ?? [:]
+        commands = try container.decodeIfPresent([String: CompileCommand].self, forKey: .commands) ?? [:]
         borrowed = try container.decodeIfPresent([String: String].self, forKey: .borrowed) ?? [:]
         changed = try container.decodeIfPresent([String].self, forKey: .changed) ?? []
         // Sessions of 0.2.0 and earlier have no platforms: they told them by the app's path.

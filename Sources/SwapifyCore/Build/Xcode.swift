@@ -77,17 +77,14 @@ public enum Xcode {
     /// one shared with a widget, keeps the command of module `module`, the app's: a patch
     /// compiled as the widget's module would replace nothing in the app.
     public static func frontendCommands(inBuildLog log: String, for platform: Session.Platform? = nil,
-                                        preferring module: String? = nil) -> [String: [String]] {
-        var commands: [String: [String]] = [:]
+                                        preferring module: String? = nil) -> [String: CompileCommand] {
+        var commands: [String: CompileCommand] = [:]
         for line in log.split(separator: "\n") where line.contains("swift-frontend -frontend -c ") {
-            let arguments = Shell.split(line.drop { $0 == " " })
-            if let platform, let built = Session.Platform(command: arguments), built != platform { continue }
-            for (index, argument) in arguments.enumerated()
-            where argument == "-primary-file" && index + 1 < arguments.count {
-                let file = arguments[index + 1]
-                if let module, let known = commands[file], Session.moduleName(known) == module,
-                   Session.moduleName(arguments) != module { continue }
-                commands[file] = arguments
+            let command = CompileCommand(Shell.split(line.drop { $0 == " " }))
+            if let platform, let built = command.platform, built != platform { continue }
+            for file in command.primaryFiles {
+                if let module, let known = commands[file], known.moduleName == module, command.moduleName != module { continue }
+                commands[file] = command
             }
         }
         return commands

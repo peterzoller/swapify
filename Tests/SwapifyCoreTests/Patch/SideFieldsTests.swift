@@ -36,20 +36,20 @@ struct SideFieldsTests {
 
         let files = try names.map { name -> SideFields.File in
             let file = app.appendingPathComponent(name).path
-            let command = [frontend, "-frontend", "-c", "-primary-file", file] + paths.filter { $0 != file }
+            let command = CompileCommand([frontend, "-frontend", "-c", "-primary-file", file] + paths.filter { $0 != file }
                 + ["-module-name", "App", "-target", "arm64-apple-ios27.0-simulator", "-sdk", simulatorSDK!,
                    "-enable-implicit-dynamic", "-Onone", "-parse-as-library",
-                   "-plugin-path", URL(fileURLWithPath: frontend).deletingLastPathComponent().deletingLastPathComponent().path + "/lib/swift/host/plugins"]
+                   "-plugin-path", URL(fileURLWithPath: frontend).deletingLastPathComponent().deletingLastPathComponent().path + "/lib/swift/host/plugins"])
             let stem = root.appendingPathComponent(name).path
-            for step in [FrontendCommand.patchIR(command, primary: file, output: stem + ".ll"),
-                         FrontendCommand.patchSIL(command, primary: file, output: stem + ".sil")] {
+            for step in [command.patchIR(primary: file, output: stem + ".ll"),
+                         command.patchSIL(primary: file, output: stem + ".sil")] {
                 let run = try Shell.run(step)
                 try #require(run.succeeded, "\(run.output)")
             }
             var original: IRModule?
             if built[name] != nil {
                 let copy = copies.appendingPathComponent(name).path
-                let run = try Shell.run(FrontendCommand.patchIR(command, primary: file, source: copy, output: stem + ".built.ll"))
+                let run = try Shell.run(command.patchIR(primary: file, source: copy, output: stem + ".built.ll"))
                 try #require(run.succeeded, "\(run.output)")
                 original = IRModule(try String(contentsOfFile: stem + ".built.ll", encoding: .utf8))
             }
@@ -62,8 +62,8 @@ struct SideFieldsTests {
         for (name, text) in zip(names, texts) {
             let ir = root.appendingPathComponent(name + ".side.ll").path
             try text.write(toFile: ir, atomically: true, encoding: .utf8)
-            let command = [frontend, "-target", "arm64-apple-ios27.0-simulator"]
-            let object = try Shell.run(FrontendCommand.compileIR(command, ir: ir, output: ir + ".o"))
+            let command: CompileCommand = [frontend, "-target", "arm64-apple-ios27.0-simulator"]
+            let object = try Shell.run(command.compileIR(ir, output: ir + ".o"))
             #expect(object.succeeded, "\(name): \(object.output.prefix(1500))")
             result.ir[name] = text
         }

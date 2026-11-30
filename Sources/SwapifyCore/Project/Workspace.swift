@@ -98,12 +98,12 @@ public struct Workspace: Sendable {
     /// The compile commands of the last builds for `platform`, kept while the session has
     /// another platform's. A build prints commands only for the files it compiles, so a
     /// build for a platform that was built before needs the ones it printed then.
-    func rememberedCommands(for platform: Session.Platform) -> [String: [String]] {
+    func rememberedCommands(for platform: Session.Platform) -> [String: CompileCommand] {
         guard let data = try? Data(contentsOf: commandsFile(platform)) else { return [:] }
-        return (try? JSONDecoder().decode([String: [String]].self, from: data)) ?? [:]
+        return (try? JSONDecoder().decode([String: CompileCommand].self, from: data)) ?? [:]
     }
 
-    func remember(_ commands: [String: [String]], for platform: Session.Platform) throws {
+    func remember(_ commands: [String: CompileCommand], for platform: Session.Platform) throws {
         try JSONEncoder().encode(commands).write(to: commandsFile(platform), options: .atomic)
     }
 

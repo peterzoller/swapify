@@ -37,7 +37,7 @@ struct PatchCompiler {
         let results = try Shell.parallelMap(Array(sources.enumerated())) { index, source -> (ProcessResult, Unit?) in
             let stem = directory.appendingPathComponent("\(first + index)-" + URL(fileURLWithPath: source.file).lastPathComponent).path
             let halves = try Shell.parallelMap([true, false]) { edit -> Half in
-                if edit { return .edit(try Shell.run(FrontendCommand.patchIR(source.command, primary: source.file, output: stem + ".ll"))) }
+                if edit { return .edit(try Shell.run(source.command.patchIR(primary: source.file, output: stem + ".ll"))) }
                 guard !source.isNew, let command = session.commands[source.file] else { return .original(nil) }
                 return .original(try built.ir(of: source.file, command: command))
             }

@@ -4,7 +4,7 @@ import Foundation
 struct PatchSource: Sendable, Equatable {
     var file: String
     /// The build command that compiles `file`, with the module's new files added.
-    var command: [String]
+    var command: CompileCommand
     /// The build did not compile this file, so the app has none of its types.
     var isNew: Bool
 }
@@ -72,11 +72,10 @@ extension Session {
 
     /// The build command that compiles `file` in a patch, its own or the one it
     /// borrows, and the new files of its module that the command does not list.
-    func patchCommand(for file: String) -> (command: [String], inputs: [String])? {
+    func patchCommand(for file: String) -> (command: CompileCommand, inputs: [String])? {
         guard let command = commands[file] ?? borrowed[file].flatMap({ commands[$0] }) else { return nil }
-        let module = Self.moduleName(command)
         let inputs = borrowed.keys.sorted().filter { new in
-            !command.contains(new) && borrowed[new].flatMap { commands[$0] }.map(Self.moduleName) == module
+            !command.names(new) && borrowed[new].flatMap { commands[$0] }.map(\.moduleName) == command.moduleName
         }
         return (command, inputs)
     }
@@ -89,19 +88,15 @@ extension Session {
     /// A build prints commands only for the files it compiles, so the commands of earlier
     /// builds for the same platform stay. Those of another platform do not compile for
     /// this one: after a switch, the base is `remembered`, this platform's from before.
-    mutating func recordBuild(_ built: [String: [String]], for platform: Platform = .simulator,
-                              remembered: [String: [String]] = [:]) -> [String] {
+    mutating func recordBuild(_ built: [String: CompileCommand], for platform: Platform = .simulator,
+                              remembered: [String: CompileCommand] = [:]) -> [String] {
         let base = builtFor == nil || builtFor == platform ? commands : remembered
         commands = base.merging(built) { $1 }.filter { file, command in
-            FileManager.default.fileExists(atPath: file) && (Platform(command: command) ?? platform) == platform
+            FileManager.default.fileExists(atPath: file) && (command.platform ?? platform) == platform
         }
         builtFor = platform
         changed = []
         borrowed = borrowed.filter { commands[$0.key] == nil && FileManager.default.fileExists(atPath: $0.key) }
         return borrowed.keys.sorted()
-    }
-
-    static func moduleName(_ command: [String]) -> String? {
-        command.firstIndex(of: "-module-name").flatMap { $0 + 1 < command.count ? command[$0 + 1] : nil }
     }
 }

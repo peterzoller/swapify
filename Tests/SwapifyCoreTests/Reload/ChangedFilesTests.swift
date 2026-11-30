@@ -20,8 +20,8 @@ private struct Project {
     func session(compiled files: [String], module: String = "App") -> Session {
         var session = Session()
         for file in files {
-            session.commands[file] = ["swift-frontend", "-frontend", "-c"] + files.filter { $0 != file }
-                + ["-primary-file", file, "-module-name", module]
+            session.commands[file] = CompileCommand(["swift-frontend", "-frontend", "-c"] + files.filter { $0 != file }
+                + ["-primary-file", file, "-module-name", module])
         }
         return session
     }
@@ -124,7 +124,7 @@ private struct Project {
         let project = Project()
         defer { project.remove() }
         let a = project.file("App/A.swift"), b = project.file("App/B.swift")
-        func command(_ file: String, _ target: String) -> [String] { ["swift-frontend", "-primary-file", file, "-target", target] }
+        func command(_ file: String, _ target: String) -> CompileCommand { ["swift-frontend", "-primary-file", file, "-target", target] }
         let simulator = "arm64-apple-ios27.0-simulator", mac = "arm64-apple-macos14.0"
         var session = Session()
         _ = session.recordBuild([a: command(a, simulator), b: command(b, simulator)], for: .simulator)
@@ -173,7 +173,7 @@ private struct Project {
         #expect(inputs == [card, row])
 
         // The borrowed file becomes a plain input, and the new file the primary file.
-        let patch = FrontendCommand.patch(command + inputs, primary: card, output: "/o/Card.o")
+        let patch = CompileCommand(command.arguments + inputs).patch(primary: card, output: "/o/Card.o")
         #expect(patch == ["swift-frontend", "-frontend", "-c", a, "-module-name", "App",
                           "-primary-file", card, row, "-o", "/o/Card.o"])
     }
@@ -195,17 +195,17 @@ private struct Project {
         defer { project.remove() }
         let list = project.file("build/App.SwiftFileList")
         try "/r/A.swift\n/r/B.swift\n".write(toFile: list, atomically: true, encoding: .utf8)
-        let command = ["swift-frontend", "-frontend", "-c", "-filelist", list, "-primary-file", "/r/B.swift"]
+        let command: CompileCommand = ["swift-frontend", "-frontend", "-c", "-filelist", list, "-primary-file", "/r/B.swift"]
         let copy = URL(fileURLWithPath: project.root + "/patch/0.SwiftFileList")
         try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        let added = try FrontendCommand.adding(["/r/New.swift"], to: command, list: copy)
+        let added = try command.adding(["/r/New.swift"], list: copy)
         #expect(added == ["swift-frontend", "-frontend", "-c", "-filelist", copy.path, "-primary-file", "/r/B.swift"])
         #expect(try String(contentsOf: copy, encoding: .utf8) == "/r/A.swift\n/r/B.swift\n/r/New.swift\n")
-        #expect(try FrontendCommand.adding([], to: command, list: copy) == command)
+        #expect(try command.adding([], list: copy) == command)
 
         // The new file is only in the list, so the patch names it as the primary file.
-        let patch = FrontendCommand.patch(added, primary: "/r/New.swift", output: "/o/New.o")
+        let patch = added.patch(primary: "/r/New.swift", output: "/o/New.o")
         #expect(patch == ["swift-frontend", "-frontend", "-c", "-filelist", copy.path,
                           "-primary-file", "/r/New.swift", "-o", "/o/New.o"])
     }

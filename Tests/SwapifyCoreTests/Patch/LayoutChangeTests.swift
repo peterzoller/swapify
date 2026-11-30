@@ -20,10 +20,10 @@ struct LayoutChangeTests {
         let file = directory.appendingPathComponent("Types.swift").path
         try source.write(toFile: file, atomically: true, encoding: .utf8)
         let frontend = try Shell.run(["xcrun", "--find", "swift-frontend"]).output.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = [frontend, "-frontend", "-c", "-primary-file", file, "-module-name", "App",
+        let command: CompileCommand = [frontend, "-frontend", "-c", "-primary-file", file, "-module-name", "App",
                        "-target", "arm64-apple-ios27.0-simulator", "-sdk", simulatorSDK!,
                        "-enable-implicit-dynamic", "-Onone", "-parse-as-library"]
-        let run = try Shell.run(FrontendCommand.patchIR(command, primary: file, output: file + ".ll"))
+        let run = try Shell.run(command.patchIR(primary: file, output: file + ".ll"))
         try #require(run.succeeded, "\(run.output)")
         return IRModule(try String(contentsOfFile: file + ".ll", encoding: .utf8))
     }

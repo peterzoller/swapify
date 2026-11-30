@@ -35,7 +35,7 @@ struct BuiltFiles {
     /// build's own `command` for the file. The module's other files are their copies too,
     /// so the result does not depend on what was edited, moved or deleted since: it is
     /// what the app has. Nil if there is no copy, or the copy does not compile.
-    func ir(of file: String, command: [String]) throws -> IRModule? {
+    func ir(of file: String, command: CompileCommand) throws -> IRModule? {
         let copy = copy(of: file)
         let ir = copy.path + ".ll"
         if !FileManager.default.fileExists(atPath: ir) {
@@ -45,7 +45,7 @@ struct BuiltFiles {
             // leave a part of a file that later reloads take for the whole.
             let partial = ir + ".\(getpid()).part"
             defer { try? FileManager.default.removeItem(atPath: partial) }
-            guard try Shell.run(FrontendCommand.patchIR(built, primary: copy.path, output: partial)).succeeded,
+            guard try Shell.run(built.patchIR(primary: copy.path, output: partial)).succeeded,
                   rename(partial, ir) == 0
             else { return nil }
         }
@@ -54,18 +54,11 @@ struct BuiltFiles {
 
     /// `command` with each source file that has a copy from the build replaced by the copy,
     /// on the command line and in its `-filelist`, which gets a copy at `list`.
-    func asBuilt(_ command: [String], list: URL) throws -> [String] {
-        func built(_ path: String) -> String {
+    func asBuilt(_ command: CompileCommand, list: URL) throws -> CompileCommand {
+        try command.replacingSources(list: list) { path in
             guard path.hasSuffix(".swift") else { return path }
             let copy = copy(of: path).path
             return FileManager.default.fileExists(atPath: copy) ? copy : path
         }
-        var result = command.map(built)
-        if let index = result.firstIndex(of: "-filelist"), index + 1 < result.count {
-            let listed = try String(contentsOfFile: result[index + 1], encoding: .utf8).split(separator: "\n").map { built(String($0)) }
-            try listed.map { $0 + "\n" }.joined().write(to: list, atomically: true, encoding: .utf8)
-            result[index + 1] = list.path
-        }
-        return result
     }
 }
