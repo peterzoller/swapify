@@ -20,7 +20,7 @@ private struct Project {
     func session(compiled files: [String], module: String = "App") -> Session {
         var session = Session()
         for file in files {
-            session.commands[file] = CompileCommand(["swift-frontend", "-frontend", "-c"] + files.filter { $0 != file }
+            session.build.commands[file] = CompileCommand(["swift-frontend", "-frontend", "-c"] + files.filter { $0 != file }
                 + ["-primary-file", file, "-module-name", module])
         }
         return session
@@ -52,10 +52,10 @@ private struct Project {
         let app = project.file("App/A.swift"), new = project.file("App/Card.swift")
         var session = project.session(compiled: [app])
         #expect(session.recordReload(of: [new], root: project.root) == nil)
-        #expect(session.borrowed == [new: app])
+        #expect(session.build.borrowed == [new: app])
 
         let data = try JSONEncoder().encode(session)
-        #expect(try JSONDecoder().decode(Session.self, from: data).borrowed == [new: app])
+        #expect(try JSONDecoder().decode(Session.self, from: data).build.borrowed == [new: app])
     }
 
     @Test func explainsAFileWithNoCompiledFileNearIt() {
@@ -64,7 +64,7 @@ private struct Project {
         var session = project.session(compiled: [project.file("App/A.swift")])
         let problem = session.recordReload(of: [project.file("Tools/Script.swift")], root: project.root)
         #expect(problem?.hasPrefix("Script.swift is not part of the running app's build") == true)
-        #expect(session.borrowed.isEmpty)
+        #expect(session.build.borrowed.isEmpty)
     }
 }
 
@@ -77,7 +77,7 @@ private struct Project {
         _ = session.recordReload(of: [b], root: project.root)
         _ = session.recordReload(of: [new], root: project.root)
         _ = session.recordReload(of: [b], root: project.root)
-        #expect(session.changed == [b, new])
+        #expect(session.build.changed == [b, new])
         #expect(session.filesToCompile(for: [a]) == [a, b, new])
     }
 
@@ -87,7 +87,7 @@ private struct Project {
         let a = project.file("App/A.swift")
         var session = project.session(compiled: [a])
         _ = session.recordReload(of: [a], root: project.root, markChanged: false)
-        #expect(session.changed.isEmpty)
+        #expect(session.build.changed.isEmpty)
         #expect(session.filesToCompile(for: [a]) == [a])
     }
 
@@ -99,7 +99,7 @@ private struct Project {
         _ = session.recordReload(of: [new], root: project.root)
         try FileManager.default.removeItem(atPath: new)
         _ = session.recordReload(of: [a], root: project.root)
-        #expect(session.borrowed.isEmpty)
+        #expect(session.build.borrowed.isEmpty)
         #expect(session.filesToCompile(for: [a]) == [a])
     }
 
@@ -111,9 +111,9 @@ private struct Project {
         _ = session.recordReload(of: [a, adopted, outside], root: project.root)
         let notInTarget = session.recordBuild([adopted: ["swift-frontend", "-primary-file", adopted]])
         #expect(notInTarget == [outside])
-        #expect(session.changed.isEmpty)
-        #expect(session.borrowed == [outside: a])
-        #expect(session.commands[adopted] != nil)
+        #expect(session.build.changed.isEmpty)
+        #expect(session.build.borrowed == [outside: a])
+        #expect(session.build.commands[adopted] != nil)
         #expect(BuildReport.notInTargetMessages(notInTarget) == ["Row.swift is not in the target; add it in Xcode."])
     }
 
@@ -128,20 +128,20 @@ private struct Project {
         let simulator = "arm64-apple-ios27.0-simulator", mac = "arm64-apple-macos14.0"
         var session = Session()
         _ = session.recordBuild([a: command(a, simulator), b: command(b, simulator)], for: .simulator)
-        let simulatorCommands = session.commands
+        let simulatorCommands = session.build.commands
 
         // The macOS build compiles A only: B is an iOS file. B must not keep its simulator command.
         _ = session.recordBuild([a: command(a, mac)], for: .mac)
-        #expect(session.builtFor == .mac)
-        #expect(session.commands == [a: command(a, mac)])
+        #expect(session.build.platform == .mac)
+        #expect(session.build.commands == [a: command(a, mac)])
 
         // Back to the simulator, where nothing changed, so the build prints one command.
         _ = session.recordBuild([a: command(a, simulator)], for: .simulator, remembered: simulatorCommands)
-        #expect(session.commands == simulatorCommands)
+        #expect(session.build.commands == simulatorCommands)
 
         // The same platform again: what the build did not compile keeps its command.
         _ = session.recordBuild([:], for: .simulator)
-        #expect(session.commands == simulatorCommands)
+        #expect(session.build.commands == simulatorCommands)
     }
 
     /// An earlier build, maybe for the other platform, compiled a file that is gone now.
@@ -152,12 +152,12 @@ private struct Project {
         var session = project.session(compiled: [a, card])
         try FileManager.default.removeItem(atPath: card)
         _ = session.recordBuild([a: ["swift-frontend", "-primary-file", a]])
-        #expect(Array(session.commands.keys) == [a])
+        #expect(Array(session.build.commands.keys) == [a])
 
         // Created again, the file borrows a command of this build.
         _ = project.file("App/Card.swift")
         #expect(session.recordReload(of: [card], root: project.root) == nil)
-        #expect(session.borrowed == [card: a])
+        #expect(session.build.borrowed == [card: a])
     }
 }
 
@@ -169,7 +169,7 @@ private struct Project {
         var session = project.session(compiled: [a])
         _ = session.recordReload(of: [card, row], root: project.root)
         let (command, inputs) = try #require(session.patchCommand(for: card))
-        #expect(command == session.commands[a])
+        #expect(command == session.build.commands[a])
         #expect(inputs == [card, row])
 
         // The borrowed file becomes a plain input, and the new file the primary file.
@@ -183,7 +183,7 @@ private struct Project {
         defer { project.remove() }
         let a = project.file("App/A.swift"), badge = project.file("Kit/Badge.swift")
         var session = project.session(compiled: [a])
-        session.commands[badge] = ["swift-frontend", "-frontend", "-c", "-primary-file", badge, "-module-name", "Kit"]
+        session.build.commands[badge] = ["swift-frontend", "-frontend", "-c", "-primary-file", badge, "-module-name", "Kit"]
         let card = project.file("App/Card.swift"), chip = project.file("Kit/Chip.swift")
         _ = session.recordReload(of: [card, chip], root: project.root)
         #expect(session.patchCommand(for: a)?.inputs == [card])

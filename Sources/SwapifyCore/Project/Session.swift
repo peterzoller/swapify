@@ -1,7 +1,7 @@
 import Foundation
 
-/// What swapify knows about one running app. Stored in `.swapify/session.json`
-/// next to `swapify.json`.
+/// What swapify knows about a project's app: the last build, and the app that swapify
+/// launched last. Stored in `.swapify/session.json` next to `swapify.json`.
 public struct Session: Codable, Sendable {
     /// Where an app is built for and runs.
     public enum Platform: String, Codable, Sendable {
@@ -19,42 +19,91 @@ public struct Session: Codable, Sendable {
         var name: String { self == .device ? "a device" : self == .mac ? "macOS" : "the simulator" }
     }
 
-    public var appPath: String?
-    public var bundleID: String?
-    public var udid: String?
-    public var deviceSet: String?
-    public var port: UInt16 = 0
-    /// The device's name when the app runs on a device, nil on a simulator.
-    public var deviceName: String?
-    /// A device app: the SHA-1 of the certificate that signed it, which signs patches too.
-    public var signingIdentity: String?
-    /// A device app: the detached `devicectl` that holds its console and tunnel.
-    public var consolePID: Int32?
-    /// A device app: the CoreDevice tunnel address the agent is reached on.
-    public var host: String?
-    /// The token the app's agent asks for. A new random one per launch.
-    public var token: String?
-    public var generation = 0
-    /// Source file path -> the swift-frontend command that compiled it.
-    public var commands: [String: CompileCommand] = [:]
-    /// A file the build did not compile -> the compiled file whose command it borrows.
-    public var borrowed: [String: String] = [:]
-    /// Files reloaded since the last build, in the order of their first reload.
-    public var changed: [String] = []
+    /// The last build: what it made, and what a patch needs of it.
+    public struct Build: Codable, Sendable {
+        /// What the build was for. `commands` and the built copies of the files are its.
+        /// Nil before the first build.
+        public var platform: Platform?
+        public var appPath: String?
+        public var bundleID: String?
+        /// Source file path -> the swift-frontend command that compiled it.
+        public var commands: [String: CompileCommand] = [:]
+        /// A file the build did not compile -> the compiled file whose command it borrows.
+        public var borrowed: [String: String] = [:]
+        /// Files reloaded since the last build, in the order of their first reload.
+        public var changed: [String] = []
 
-    /// What the last build was for. `commands` and the built copies of the files are its.
-    public var builtFor: Platform?
-    /// Where the app that swapify launched last runs. A run that builds for one platform
-    /// and then fails to launch leaves the app of the other one: the two then differ, and
-    /// the build's commands do not fit the app.
-    public var runningOn: Platform?
+        public init() {}
+    }
+
+    /// The app that swapify launched last. Each launch makes a new one, so nothing of an
+    /// earlier launch stays.
+    public struct Launch: Codable, Sendable {
+        /// Where the app runs, with what only that place has.
+        public enum Place: Codable, Sendable {
+            case simulator(udid: String, deviceSet: String?)
+            case device(OnDevice)
+            case mac
+        }
+
+        public struct OnDevice: Codable, Sendable {
+            public var udid: String
+            public var name: String
+            /// The SHA-1 of the certificate that signed the app, which signs patches too.
+            public var signingIdentity: String
+            /// The detached `devicectl` that holds the app's console and tunnel.
+            public var consolePID: Int32?
+            /// The CoreDevice tunnel address the agent is reached on.
+            public var host: String?
+
+            public init(udid: String, name: String, signingIdentity: String, consolePID: Int32? = nil, host: String? = nil) {
+                self.udid = udid
+                self.name = name
+                self.signingIdentity = signingIdentity
+                self.consolePID = consolePID
+                self.host = host
+            }
+        }
+
+        public var place: Place
+        /// The port the app's agent listens on.
+        public var port: UInt16
+        /// The token the agent asks for. A new random one per launch.
+        public var token: String
+        /// The app's count of loaded patches.
+        public var generation = 0
+
+        public init(place: Place, port: UInt16, token: String = Session.newToken()) {
+            self.place = place
+            self.port = port
+            self.token = token
+        }
+
+        public var platform: Platform {
+            switch place {
+            case .simulator: .simulator
+            case .device: .device
+            case .mac: .mac
+            }
+        }
+
+        /// What a launch on a device has, or nil for another place.
+        public var device: OnDevice? {
+            get { if case .device(let device) = place { device } else { nil } }
+            set { if let newValue { place = .device(newValue) } }
+        }
+    }
+
+    public var build = Build()
+    /// Nil until swapify has launched the app. A run that builds for one platform and then
+    /// fails to launch leaves the app of the other one: the platforms of `build` and
+    /// `launch` then differ, and the build's commands do not fit the app.
+    public var launch: Launch?
 
     public init() {}
 
-    public var builtForMac: Bool { builtFor == .mac }
-
     /// The command that builds and launches the app where it runs now.
-    public var runCommand: String { (runningOn ?? builtFor ?? .simulator).runCommand }
+    public var runCommand: String { (launch?.platform ?? build.platform ?? .simulator).runCommand }
 
     /// A random 128-bit token, as 32 hex digits. The system generator is cryptographically
     /// secure on Apple platforms and cannot fail.
@@ -62,29 +111,5 @@ public struct Session: Codable, Sendable {
         var generator = SystemRandomNumberGenerator()
         return (0..<2).map { _ in String(UInt64.random(in: .min ... .max, using: &generator), radix: 16) }
             .map { String(repeating: "0", count: 16 - $0.count) + $0 }.joined()
-    }
-
-    /// Missing keys keep their defaults, so files from older versions load.
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        appPath = try container.decodeIfPresent(String.self, forKey: .appPath)
-        bundleID = try container.decodeIfPresent(String.self, forKey: .bundleID)
-        udid = try container.decodeIfPresent(String.self, forKey: .udid)
-        deviceSet = try container.decodeIfPresent(String.self, forKey: .deviceSet)
-        port = try container.decodeIfPresent(UInt16.self, forKey: .port) ?? 0
-        deviceName = try container.decodeIfPresent(String.self, forKey: .deviceName)
-        signingIdentity = try container.decodeIfPresent(String.self, forKey: .signingIdentity)
-        consolePID = try container.decodeIfPresent(Int32.self, forKey: .consolePID)
-        host = try container.decodeIfPresent(String.self, forKey: .host)
-        token = try container.decodeIfPresent(String.self, forKey: .token)
-        generation = try container.decodeIfPresent(Int.self, forKey: .generation) ?? 0
-        commands = try container.decodeIfPresent([String: CompileCommand].self, forKey: .commands) ?? [:]
-        borrowed = try container.decodeIfPresent([String: String].self, forKey: .borrowed) ?? [:]
-        changed = try container.decodeIfPresent([String].self, forKey: .changed) ?? []
-        // Sessions of 0.2.0 and earlier have no platforms: they told them by the app's path.
-        let products = appPath.map { $0.contains("-iphoneos/") ? Platform.device : $0.contains("/Build/Products/Debug/") ? .mac : .simulator }
-        builtFor = try container.decodeIfPresent(Platform.self, forKey: .builtFor) ?? products
-        runningOn = try container.decodeIfPresent(Platform.self, forKey: .runningOn)
-            ?? (deviceName != nil ? .device : port == 0 ? nil : products)
     }
 }

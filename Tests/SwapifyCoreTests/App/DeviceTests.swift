@@ -60,27 +60,34 @@ import Testing
 }
 
 @Suite struct PlatformMismatchTests {
-    /// A session whose build is for one platform while its running app is on the other.
-    func reload(appPath: String, deviceName: String?) throws -> ReloadReport {
+    /// A session whose build is for one platform while its running app is in another
+    /// place, or in none.
+    func reload(builtFor platform: Session.Platform, runningIn place: Session.Launch.Place?) throws -> ReloadReport {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let workspace = Workspace(root: root)
         var session = Session()
-        session.appPath = appPath
-        session.bundleID = "dev.swapify.test"
-        session.deviceName = deviceName
+        session.build.platform = platform
+        session.build.appPath = "/d/Build/Products/App.app"
+        session.build.bundleID = "dev.swapify.test"
+        session.launch = place.map { Session.Launch(place: $0, port: 1) }
         try workspace.save(session)
         return try Reloader(workspace: workspace).reload(files: ["App/View.swift"])
     }
 
     @Test func refusesASimulatorBuildWhileTheSessionIsOnADevice() throws {
-        let report = try reload(appPath: "/d/Build/Products/Debug-iphonesimulator/App.app", deviceName: "Doomile")
+        let report = try reload(builtFor: .simulator, runningIn: .device(.init(udid: "U", name: "Doomile", signingIdentity: "-")))
         #expect(report.status == .failed)
         #expect(report.errors == ["The last build is for the simulator, but it is not running. Run `swapify run` again."])
     }
 
     @Test func refusesADeviceBuildWhileTheSessionIsInTheSimulator() throws {
-        let report = try reload(appPath: "/d/Build/Products/Debug-iphoneos/App.app", deviceName: nil)
+        let report = try reload(builtFor: .device, runningIn: .simulator(udid: "S", deviceSet: nil))
         #expect(report.errors == ["The last build is for a device, but it is not running. Run `swapify run --device` again."])
+    }
+
+    @Test func refusesABuildThatWasNeverLaunched() throws {
+        let report = try reload(builtFor: .mac, runningIn: nil)
+        #expect(report.errors == ["The last build is for macOS, but it is not running. Run `swapify run --mac` again."])
     }
 }

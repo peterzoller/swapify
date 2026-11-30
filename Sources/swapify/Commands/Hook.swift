@@ -13,8 +13,7 @@ extension Swapify {
             let toolInput = event?["tool_input"] as? [String: Any]
             guard let file = toolInput?["file_path"] as? String, file.hasSuffix(".swift"),
                   let workspace = Workspace.find(from: URL(fileURLWithPath: file)) else { return }
-            let session = workspace.loadSession()
-            guard session.port != 0 else { return }  // never launched: stay quiet
+            guard workspace.loadSession().launch != nil else { return }  // never launched: stay quiet
 
             let message: String
             let headline: String

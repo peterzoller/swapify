@@ -67,7 +67,7 @@ def without_token(lines):
     """Sends `lines` to the app's agent on a connection that does not start with the
     session token, as another process on the Mac or a web page could. Returns the reply."""
     session = json.load(open(os.path.join(example, ".swapify", "session.json")))
-    with socket.create_connection(("127.0.0.1", session["port"]), timeout=5) as connection:
+    with socket.create_connection(("127.0.0.1", session["launch"]["port"]), timeout=5) as connection:
         connection.sendall(lines.encode())
         connection.settimeout(5)
         reply = b""

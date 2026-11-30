@@ -15,12 +15,12 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let workspace = Workspace(root: root)
         var session = Session()
-        session.token = Session.newToken()
+        session.launch = Session.Launch(place: .mac, port: 1)
         try workspace.save(session)
         let attributes = try FileManager.default.attributesOfItem(atPath: workspace.sessionFile.path)
         let mode = attributes[.posixPermissions] as? Int
         #expect(mode == 0o600)
-        #expect(workspace.loadSession().token == session.token)
+        #expect(workspace.loadSession().launch?.token == session.launch?.token)
     }
 
     @Test func sendsTheTokenFirst() throws {

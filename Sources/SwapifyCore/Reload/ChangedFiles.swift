@@ -24,7 +24,7 @@ extension Session {
         guard (file as NSString).lastPathComponent != "Package.swift" else { return nil }
         var folder = (file as NSString).deletingLastPathComponent
         while true {
-            if let first = commands.keys.filter({ ($0 as NSString).deletingLastPathComponent == folder }).min() {
+            if let first = build.commands.keys.filter({ ($0 as NSString).deletingLastPathComponent == folder }).min() {
                 return first
             }
             guard folder != root, folder.hasPrefix(root + "/") else { return nil }
@@ -37,18 +37,18 @@ extension Session {
     /// file cannot be compiled, if one cannot.
     mutating func recordReload(of files: [String], root: String, markChanged: Bool = true) -> String? {
         let exists = { (file: String) in FileManager.default.fileExists(atPath: file) }
-        borrowed = borrowed.filter { exists($0.key) }
-        changed = changed.filter(exists)
-        for file in files where commands[file] == nil && borrowed[file] == nil {
+        build.borrowed = build.borrowed.filter { exists($0.key) }
+        build.changed = build.changed.filter(exists)
+        for file in files where build.commands[file] == nil && build.borrowed[file] == nil {
             guard let source = nearestCompiledFile(to: file, root: root) else {
                 return "\((file as NSString).lastPathComponent) is not part of the running app's build, "
                     + "and no folder above it has a file that is. If it is an app file, add it to the target "
                     + "and run `\(runCommand)`."
             }
-            borrowed[file] = source
+            build.borrowed[file] = source
         }
         if markChanged {
-            for file in files where !changed.contains(file) { changed.append(file) }
+            for file in files where !build.changed.contains(file) { build.changed.append(file) }
         }
         return nil
     }
@@ -59,20 +59,21 @@ extension Session {
     /// be compiled into every later patch and fail each one.
     func forgetting(_ files: [String]) -> Session {
         var session = self
-        for file in files { session.borrowed[file] = nil }
-        session.changed.removeAll(where: files.contains)
+        for file in files { session.build.borrowed[file] = nil }
+        session.build.changed.removeAll(where: files.contains)
         return session
     }
 
     /// The most a patch for `files` compiles: those, every file reloaded since the
     /// build, and every new file. Sorted.
     func filesToCompile(for files: [String]) -> [String] {
-        Set(files + changed + borrowed.keys).sorted()
+        Set(files + build.changed + build.borrowed.keys).sorted()
     }
 
     /// The build command that compiles `file` in a patch, its own or the one it
     /// borrows, and the new files of its module that the command does not list.
     func patchCommand(for file: String) -> (command: CompileCommand, inputs: [String])? {
+        let commands = build.commands, borrowed = build.borrowed
         guard let command = commands[file] ?? borrowed[file].flatMap({ commands[$0] }) else { return nil }
         let inputs = borrowed.keys.sorted().filter { new in
             !command.names(new) && borrowed[new].flatMap { commands[$0] }.map(\.moduleName) == command.moduleName
@@ -90,13 +91,13 @@ extension Session {
     /// this one: after a switch, the base is `remembered`, this platform's from before.
     mutating func recordBuild(_ built: [String: CompileCommand], for platform: Platform = .simulator,
                               remembered: [String: CompileCommand] = [:]) -> [String] {
-        let base = builtFor == nil || builtFor == platform ? commands : remembered
-        commands = base.merging(built) { $1 }.filter { file, command in
+        let base = build.platform == nil || build.platform == platform ? build.commands : remembered
+        build.commands = base.merging(built) { $1 }.filter { file, command in
             FileManager.default.fileExists(atPath: file) && (command.platform ?? platform) == platform
         }
-        builtFor = platform
-        changed = []
-        borrowed = borrowed.filter { commands[$0.key] == nil && FileManager.default.fileExists(atPath: $0.key) }
-        return borrowed.keys.sorted()
+        build.platform = platform
+        build.changed = []
+        build.borrowed = build.borrowed.filter { build.commands[$0.key] == nil && FileManager.default.fileExists(atPath: $0.key) }
+        return build.borrowed.keys.sorted()
     }
 }

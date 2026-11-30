@@ -38,7 +38,7 @@ struct PatchCompiler {
             let stem = directory.appendingPathComponent("\(first + index)-" + URL(fileURLWithPath: source.file).lastPathComponent).path
             let halves = try Shell.parallelMap([true, false]) { edit -> Half in
                 if edit { return .edit(try Shell.run(source.command.patchIR(primary: source.file, output: stem + ".ll"))) }
-                guard !source.isNew, let command = session.commands[source.file] else { return .original(nil) }
+                guard !source.isNew, let command = session.build.commands[source.file] else { return .original(nil) }
                 return .original(try built.ir(of: source.file, command: command))
             }
             guard case .edit(let compile) = halves[0], case .original(let original) = halves[1] else { fatalError("two halves") }

@@ -25,14 +25,14 @@ public struct Reloader: Sendable {
         if session.runCommand != Session.Platform.simulator.runCommand { report.rebuildCommand = session.runCommand }
         // A run that built for one platform and failed to launch leaves the app of
         // the other platform in the session. Its build commands do not fit that app.
-        guard session.builtFor == session.runningOn else {
-            let built = session.builtFor ?? .simulator
+        guard session.build.platform == session.launch?.platform else {
+            let built = session.build.platform ?? .simulator
             report.errors = ["The last build is for \(built.name), but it is not running. Run `\(built.runCommand)` again."]
             return report
         }
         // Files the build did not compile and no reload has compiled yet. They join the
         // saved session when their own compile passes (see `Session.forgetting`).
-        let candidates = paths.filter { session.commands[$0] == nil && session.borrowed[$0] == nil }
+        let candidates = paths.filter { session.build.commands[$0] == nil && session.build.borrowed[$0] == nil }
         if let problem = session.recordReload(of: paths, root: workspace.root.path, markChanged: markChanged) {
             report.errors = [problem]
             return report
@@ -43,7 +43,7 @@ public struct Reloader: Sendable {
         // dlopen returns the image it already loaded for a known path, so every
         // attempt, failed ones too, gets a new directory.
         workspace.prunePatches()
-        let generation = session.generation + 1
+        let generation = (session.launch?.generation ?? 0) + 1
         let directory = workspace.patches.appendingPathComponent("\(generation)-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Each file with its build command, as the only primary file, in parallel, to IR.
@@ -76,9 +76,9 @@ public struct Reloader: Sendable {
     private func load(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL, report: ReloadReport,
                       generation: Int, snapshot: Bool, start: ContinuousClock.Instant) throws -> (ReloadReport, sideFields: Bool) {
         var report = report
-        if session.runningOn == .device {
+        if session.launch?.platform == .device {
             return (try reloadOnDevice(units, session: session, agent: agent, directory: directory, report: report,
-                                       snapshot: snapshot, start: start), false)
+                                       generation: generation, snapshot: snapshot, start: start), false)
         }
 
         // The layout guard, before anything is linked or loaded: a patch that the app must
@@ -182,7 +182,7 @@ public struct Reloader: Sendable {
             // The classes, then the class of each field: `$s…C.name`.
             let names = Self.demangle(types + fields.map { $0[..<$0.lastIndex(of: ".")!] + "Mn" })
             let classes = names.prefix(types.count).map { $0.split(separator: ".").last.map(String.init) ?? $0 }
-            if let name = SideFields.subclassElsewhere(of: classes, sources: Array(session.commands.keys),
+            if let name = SideFields.subclassElsewhere(of: classes, sources: Array(session.build.commands.keys),
                                                        patched: Set(units.map(\.source.file))) {
                 report.changedType = name
                 report.reason = "a class in another file subclasses \(name)"
@@ -231,7 +231,7 @@ public struct Reloader: Sendable {
             }
             let list = directory.appendingPathComponent("\(index + offset).SwiftFileList")
             return PatchSource(file: file, command: try command.adding(inputs, list: list),
-                               isNew: session.commands[file] == nil)
+                               isNew: session.build.commands[file] == nil)
         }
     }
 
@@ -251,7 +251,8 @@ public struct Reloader: Sendable {
 
     /// A device patch: guarded, built and signed on the Mac (DevicePatches).
     private func reloadOnDevice(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL,
-                                report: ReloadReport, snapshot: Bool, start: ContinuousClock.Instant) throws -> ReloadReport {
+                                report: ReloadReport, generation: Int, snapshot: Bool,
+                                start: ContinuousClock.Instant) throws -> ReloadReport {
         var report = report
         switch try DevicePatches(workspace: workspace).build(units, session: session, directory: directory) {
         case .compileError(let errors):
@@ -273,8 +274,7 @@ public struct Reloader: Sendable {
         case .built(let dylib, let compile, let link):
             report.timings.compile += compile
             report.timings.link = link
-            return try apply(dylib, agent: agent, report: report, generation: session.generation + 1,
-                             snapshot: snapshot, start: start)
+            return try apply(dylib, agent: agent, report: report, generation: generation, snapshot: snapshot, start: start)
         }
     }
 
@@ -282,8 +282,7 @@ public struct Reloader: Sendable {
     /// With `sideTypes`, the agent's layout guard skips those classes: SideFields kept their objects valid.
     private func apply(_ dylib: URL, agent: Agent, report: ReloadReport, generation: Int, snapshot: Bool,
                        start: ContinuousClock.Instant, sideTypes: [String] = []) throws -> ReloadReport {
-        var report = report
-        var session = workspace.loadSession()
+        var report = report, generation = generation
         let load = try agent.load(dylib, sideTypes: sideTypes)
         report.timings.transfer = load.transferMs
         switch load.answer {
@@ -298,11 +297,13 @@ public struct Reloader: Sendable {
             report.errors = [error]
             return report
         case .loaded(let loaded, let ms):
-            session.generation = loaded ?? generation
+            generation = loaded ?? generation
             report.timings.patch = ms
         }
+        var session = workspace.loadSession()
+        session.launch?.generation = generation
         try workspace.save(session)
-        report.generation = session.generation
+        report.generation = generation
 
         let refresh = try agent.refresh()
         report.timings.refresh = refresh.ms
@@ -310,7 +311,7 @@ public struct Reloader: Sendable {
         if let error = refresh.error { report.errors = [error] }
 
         if snapshot {
-            report.screenshot = try? agent.snapshot(to: workspace.screens.appendingPathComponent("reload-\(session.generation).png"))
+            report.screenshot = try? agent.snapshot(to: workspace.screens.appendingPathComponent("reload-\(generation).png"))
             report.visibleText = try? agent.visibleText()
         }
         report.timings.total = milliseconds(since: start)

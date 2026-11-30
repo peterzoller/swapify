@@ -42,7 +42,7 @@ struct DevicePatches {
     func build(_ units: [PatchCompiler.Unit], session: Session, directory: URL) throws -> Outcome {
         let start = ContinuousClock.now
         let exports = PatchBinder.exports(fromDyldInfo: (try? String(contentsOf: workspace.exports, encoding: .utf8)) ?? "")
-        guard !exports.isEmpty, let identity = session.signingIdentity else {
+        guard !exports.isEmpty, let identity = session.launch?.device?.signingIdentity else {
             throw SwapifyError("This device build has no record of the app's symbols. Run `swapify run --device`.")
         }
         if let change = PatchCompiler.layoutChange(in: units) { return .layoutChanged(type: change.type, reason: change.reason) }

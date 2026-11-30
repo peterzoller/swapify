@@ -25,7 +25,13 @@ public struct Doctor: Sendable {
         checks.append(configuration(workspace))
         let session = workspace.loadSession()
         checks.append(build(session))
-        if !session.builtForMac { checks.append(session.deviceName == nil ? simulator(session) : device(session)) }
+        // Where the app runs, or before the first launch, where the build is for.
+        switch session.launch?.place {
+        case .simulator(let udid, let deviceSet): checks.append(simulator(udid: udid, deviceSet: deviceSet))
+        case .device(let phone): checks.append(device(phone))
+        case .mac: break
+        case nil: if session.build.platform != .mac { checks.append(simulator(udid: nil, deviceSet: nil)) }
+        }
         checks.append(agent(workspace))
         return checks
     }
@@ -78,26 +84,24 @@ public struct Doctor: Sendable {
     }
 
     private func build(_ session: Session) -> Check {
-        guard let app = session.appPath, FileManager.default.fileExists(atPath: app) else {
+        guard let app = session.build.appPath, FileManager.default.fileExists(atPath: app) else {
             return Check(name: "Build", status: .warning, detail: "Not built yet. Run `swapify run`.")
         }
         return Check(name: "Build", status: .ok,
-                     detail: "\(URL(fileURLWithPath: app).lastPathComponent), \(session.commands.count) reloadable Swift files")
+                     detail: "\(URL(fileURLWithPath: app).lastPathComponent), \(session.build.commands.count) reloadable Swift files")
     }
 
-    private func simulator(_ session: Session) -> Check {
-        let simulator = Simulator(deviceSet: session.deviceSet)
-        guard let booted = try? simulator.bootedDevice(preferring: session.udid) else {
+    private func simulator(udid: String?, deviceSet: String?) -> Check {
+        let simulator = Simulator(deviceSet: deviceSet)
+        guard let booted = try? simulator.bootedDevice(preferring: udid) else {
             return Check(name: "Simulator", status: .warning, detail: "None booted. `swapify run` boots one.")
         }
         return Check(name: "Simulator", status: .ok, detail: "Booted: \(booted)")
     }
 
     /// The iPhone of the last `swapify run --device`: connected, Developer Mode, unlocked.
-    private func device(_ session: Session) -> Check {
-        guard let name = session.deviceName, let udid = session.udid else {
-            return Check(name: "iPhone", status: .warning, detail: "None yet.")
-        }
+    private func device(_ phone: Session.Launch.OnDevice) -> Check {
+        let name = phone.name, udid = phone.udid
         guard let device = try? Device.connected().first(where: { $0.udid == udid }) else {
             return Check(name: "iPhone", status: .failure, detail: "\(name) is not connected. Connect it by cable or on the same Wi-Fi.")
         }
@@ -111,16 +115,15 @@ public struct Doctor: Sendable {
     }
 
     private func agent(_ workspace: Workspace) -> Check {
-        let session = workspace.loadSession()
-        guard session.port != 0 else {
+        guard let launch = workspace.loadSession().launch else {
             return Check(name: "App", status: .warning, detail: "Not launched with swapify yet.")
         }
         let ping: AgentPing
         do {
             ping = try Agent(workspace: workspace).ping()
         } catch {
-            return Check(name: "App", status: .warning, detail: session.deviceName == nil
-                         ? "Not answering on port \(session.port). It is closed, suspended, or crashed." : "\(error)")
+            return Check(name: "App", status: .warning, detail: launch.device == nil
+                         ? "Not answering on port \(launch.port). It is closed, suspended, or crashed." : "\(error)")
         }
         if !ping.speaksThisProtocol {
             return Check(name: "App", status: .failure,
@@ -128,7 +131,7 @@ public struct Doctor: Sendable {
         }
         if ping.swiftUIRefresh != true {
             return Check(name: "App", status: .warning,
-                         detail: "\(ping.bundleID) runs, but this version of \(session.runningOn == .mac ? "macOS" : "iOS") lacks the SwiftUI refresh symbols. Reloads apply; views redraw on their next update.")
+                         detail: "\(ping.bundleID) runs, but this version of \(launch.platform == .mac ? "macOS" : "iOS") lacks the SwiftUI refresh symbols. Reloads apply; views redraw on their next update.")
         }
         let debugger = ping.traced.map { $0 ? ", a debugger is attached" : ", no debugger" } ?? ""
         return Check(name: "App", status: .ok, detail: "\(ping.bundleID), generation \(ping.generation)\(debugger)")

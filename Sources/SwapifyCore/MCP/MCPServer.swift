@@ -140,18 +140,20 @@ public final class MCPServer {
                                          + (try agent.visibleText()).joined(separator: " | "))]]
             case "screenshot":
                 let path: String
-                if arguments["full"] as? Bool == true, !workspace.loadSession().builtForMac {
-                    let session = workspace.loadSession()
-                    guard let udid = session.udid else { return failure("No simulator yet. Call `run`.") }
-                    let url = workspace.screens.appendingPathComponent("screen-\(Int(Date().timeIntervalSince1970)).png")
-                    try FileManager.default.createDirectory(at: workspace.screens, withIntermediateDirectories: true)
-                    if let device = agent.device {
-                        try device.screenshot(to: url)
-                    } else {
-                        try Simulator(deviceSet: session.deviceSet).screenshot(on: udid, to: url)
-                    }
+                let session = workspace.loadSession()
+                let full = arguments["full"] as? Bool == true
+                let url = workspace.screens.appendingPathComponent("screen-\(Int(Date().timeIntervalSince1970)).png")
+                try FileManager.default.createDirectory(at: workspace.screens, withIntermediateDirectories: true)
+                switch session.launch?.place {
+                case .simulator(let udid, let deviceSet) where full:
+                    try Simulator(deviceSet: deviceSet).screenshot(on: udid, to: url)
                     path = url.path
-                } else {
+                case .device where full:
+                    try agent.device?.screenshot(to: url)
+                    path = url.path
+                case nil where full && session.build.platform != .mac:
+                    return failure("No simulator yet. Call `run`.")
+                default:
                     path = try agent.snapshot(to: workspace.screens.appendingPathComponent("app-\(Int(Date().timeIntervalSince1970)).png"))
                 }
                 return ["content": [text(path)] + (image(path).map { [$0] } ?? [])]
@@ -159,13 +161,15 @@ public final class MCPServer {
                 let launcher = Launcher(workspace: workspace)
                 let session = workspace.loadSession()
                 let named = arguments["target"] as? String
-                guard let target = named.map(Session.Platform.init(rawValue:)) ?? session.runningOn ?? session.builtFor ?? .simulator else {
+                guard let target = named.map(Session.Platform.init(rawValue:)) ?? session.launch?.platform ?? session.build.platform ?? .simulator else {
                     return failure("`target` is simulator, device or mac.")
                 }
                 let udid = arguments["udid"] as? String
                 let device = target == .device ? try Device.choose(Device.connected(), query: udid ?? agent.device?.udid) : nil
-                let (build, launch) = try launcher.run(udid: target == .simulator ? udid ?? session.udid : nil,
-                                                       deviceSet: session.deviceSet, device: device, mac: target == .mac)
+                var lastSimulator: String?, deviceSet: String?
+                if case .simulator(let last, let set) = session.launch?.place { (lastSimulator, deviceSet) = (last, set) }
+                let (build, launch) = try launcher.run(udid: target == .simulator ? udid ?? lastSimulator : nil,
+                                                       deviceSet: deviceSet, device: device, mac: target == .mac)
                 let warmup = launch.warmup.map { $0.status == .live ? "Warm-up reload passed." : $0.summary } ?? ""
                 let notInTarget = BuildReport.notInTargetMessages(build.notInTarget).map { " " + $0 }.joined()
                 return ["content": [text("Built \(URL(fileURLWithPath: build.app).lastPathComponent) in \(build.ms) ms "

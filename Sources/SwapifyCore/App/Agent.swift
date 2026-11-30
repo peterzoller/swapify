@@ -116,16 +116,18 @@ public struct Agent: Sendable {
         self.token = token
     }
 
-    public init(session: Session) {
-        self.init(port: session.port, host: session.host, token: session.token)
-        if let name = session.deviceName, let udid = session.udid {
-            device = Device(udid: udid, name: name, developerMode: true)
+    /// The agent of the app of `launch`. With no launch, every operation says that the
+    /// app is not running.
+    public init(launch: Session.Launch?) {
+        self.init(port: launch?.port ?? 0, host: launch?.device?.host, token: launch?.token)
+        if let phone = launch?.device {
+            device = Device(udid: phone.udid, name: phone.name, developerMode: true)
         }
     }
 
     /// The agent of the app that the workspace's session launched.
     public init(workspace: Workspace) {
-        self.init(session: workspace.loadSession())
+        self.init(launch: workspace.loadSession().launch)
         self.workspace = workspace
     }
 
@@ -228,7 +230,7 @@ public struct Agent: Sendable {
             guard let address = try? device.tunnelAddress(), address != host else { throw explain(device, error) }
             if let workspace {
                 var session = workspace.loadSession()
-                session.host = address
+                session.launch?.device?.host = address
                 try? workspace.save(session)
             }
             var retry = self

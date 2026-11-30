@@ -12,10 +12,10 @@ extension Swapify {
         func run() throws {
             let workspace = try currentWorkspace()
             let session = workspace.loadSession()
-            guard session.port != 0, !session.commands.isEmpty else {
+            guard session.launch != nil, !session.build.commands.isEmpty else {
                 throw ValidationError("No app is running. Run `swapify run` first, with `--device` or `--mac` for an iPhone or a macOS app.")
             }
-            var watcher = Watcher(files: Array(session.commands.keys) + Array(session.borrowed.keys),
+            var watcher = Watcher(files: Array(session.build.commands.keys) + Array(session.build.borrowed.keys),
                                   root: workspace.root.path)
             Terminal.progress("Watching \(watcher.files.count) Swift files. Ctrl-C stops.")
             let encoder = JSONEncoder()
@@ -28,7 +28,7 @@ extension Swapify {
                 if written() != sessionWritten {
                     sessionWritten = written()
                     let session = workspace.loadSession()
-                    watcher.watch(Array(session.commands.keys) + Array(session.borrowed.keys))
+                    watcher.watch(Array(session.build.commands.keys) + Array(session.build.borrowed.keys))
                 }
                 for file in deleted {
                     Terminal.progress("\(URL(fileURLWithPath: file).lastPathComponent) was deleted. The app keeps its code until the next `\(workspace.loadSession().runCommand)`.")
