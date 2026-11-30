@@ -251,3 +251,22 @@ A reload of Examples/Notes, a UIKit app built in code, rebuilds the list in 2 to
 **The Gatekeeper scan.** macOS scans every library once before its first load: `syspolicyd` logs `GK Xprotect results` and `AppleSystemPolicy` allows it. A patch is a new file every time, so `dlopen` takes about 250 ms on the Mac, against 3 to 14 ms in the simulator, whose processes are not scanned. A file that was loaded once loads in 0.2 ms. On Examples/Desk, a reload of one file takes 0.8 to 0.9 s.
 
 scripts/e2e-mac.py checks Examples/Desk, an AppKit list and a SwiftUI detail in a split view: a `viewDidLoad` edit, a table data source edit, a custom view, a SwiftUI edit with `@State` kept, a new stored property of the `@Observable` store, a new action, and a compile error.
+
+## 15. Code map
+
+The CLI (`Sources/swapify`) and the MCP server parse input and write output. The work is in `SwapifyCore`, in a few modules with small interfaces:
+
+| Module | File | What it does |
+|---|---|---|
+| `AppControl` | App/AppControl.swift | What a person or a coding agent does with the app apart from a reload: where a run goes, run, launch, screenshot, elements, tap. The CLI and the MCP server both call it. |
+| `Launcher` | App/Launcher.swift | The build, and the launch, which is one sequence for every place. |
+| `LaunchPlatform` | App/LaunchPlatform.swift | What differs between the places an app runs in: the install and the start. `SimulatorLaunch`, `DeviceLaunch` and `MacLaunch` are the three. |
+| `Agent` | App/Agent.swift | The client of the in-app agent: `ping`, `load`, `refresh`, `snapshot`, `elements`, `tap`. Only this file knows the wire protocol, and whether a file goes to the app as a path or as bytes. |
+| `Session` | Project/Session.swift | The last build (`build`) and the app that was launched last (`launch`), stored in `.swapify/session.json`. Each launch makes a new launch record. |
+| `CompileCommand` | Build/CompileCommand.swift | A file's swift-frontend command from the build, and the commands of a patch that derive from it. Only this file knows the command's flags. |
+| `Reloader` | Reload/Reloader.swift | A reload from start to report: the changed set, the compile, the library, the load. |
+| `ChangedSet` | Reload/ChangedSet.swift | The files of one patch: which files it compiles, in which rounds, and what the session and the file links keep after it (section 11). |
+| `PatchCompiler` | Patch/PatchCompiler.swift | Each file to LLVM IR, with the IR of the file as it was built. |
+| `PatchBuilder` | Patch/PatchBuilder.swift | Compiled files in, a library or a refusal out. `JumpPatch` is the route of the simulator and macOS (sections 4, 5 and 12), `DevicePatches` the route of a device (section 10). |
+
+In the agent, `Refresh/TouchedViewControllers.m` decides which view controllers a patch touches for UIKit and AppKit alike, and `Refresh/UIKitRefresh.m` and `Refresh/AppKitRefresh.m` build their views again, each in its toolkit's way.
