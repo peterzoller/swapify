@@ -131,16 +131,13 @@ public final class MCPServer {
                 if let screenshot = report.screenshot, let image = image(screenshot) { content.append(image) }
                 return ["content": content, "isError": report.status != .live]
             case "ui":
-                let elements = try agent.send("ui", as: AgentUI.self).elements ?? []
-                return ["content": [text(elements.map(Self.describe).joined(separator: "\n"))]]
+                return ["content": [text(try agent.elements().map(Self.describe).joined(separator: "\n"))]]
             case "tap":
                 guard let label = arguments["label"] as? String else { return failure("Pass `label`.") }
-                let tap = try agent.send("tap \(label)", as: AgentTap.self)
-                guard tap.ok else { return failure(tap.error ?? "The element did not respond to activation.") }
+                let tapped = try agent.tap(label)
                 Thread.sleep(forTimeInterval: 0.3)
-                let visible = try Reloader(workspace: workspace).visibleText(agent)
-                return ["content": [text("Tapped \"\(tap.element?.label ?? label)\". Visible text: "
-                                         + visible.joined(separator: " | "))]]
+                return ["content": [text("Tapped \"\(tapped?.label ?? label)\". Visible text: "
+                                         + (try agent.visibleText()).joined(separator: " | "))]]
             case "screenshot":
                 let path: String
                 if arguments["full"] as? Bool == true, !workspace.loadSession().builtForMac {
@@ -155,7 +152,7 @@ public final class MCPServer {
                     }
                     path = url.path
                 } else {
-                    path = try Reloader(workspace: workspace).capture(agent, name: "app-\(Int(Date().timeIntervalSince1970))")
+                    path = try agent.snapshot(to: workspace.screens.appendingPathComponent("app-\(Int(Date().timeIntervalSince1970)).png"))
                 }
                 return ["content": [text(path)] + (image(path).map { [$0] } ?? [])]
             case "run":

@@ -12,9 +12,13 @@ extension Swapify {
 
         func run() throws {
             let workspace = try currentWorkspace()
-            let tap = try Agent(workspace: workspace).send("tap \(label)", as: AgentTap.self)
-            guard tap.ok else { throw ValidationError(tap.error ?? "The element did not respond to activation.") }
-            print("\(Terminal.green("✓ tapped")) \(tap.element?.label ?? label)")
+            let tapped: UIElement?
+            do {
+                tapped = try Agent(workspace: workspace).tap(label)
+            } catch let refused as TapRefused {
+                throw ValidationError(refused.description)
+            }
+            print("\(Terminal.green("✓ tapped")) \(tapped?.label ?? label)")
         }
     }
 }

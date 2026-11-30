@@ -24,7 +24,7 @@ extension Swapify {
                 }
                 print(url.path)
             } else {
-                print(try Reloader(workspace: workspace).capture(Agent(workspace: workspace), name: name))
+                print(try Agent(workspace: workspace).snapshot(to: workspace.screens.appendingPathComponent(name + ".png")))
             }
         }
     }

@@ -11,41 +11,9 @@ public struct AgentPing: Decodable, Sendable {
     public var swiftUIRefresh: Bool?
     /// Set by a device agent: whether a debugger is attached (P_TRACED).
     public var traced: Bool?
-}
 
-public struct AgentLoad: Decodable, Sendable {
-    public var ok: Bool
-    public var generation: Int?
-    public var replaced: Int?
-    public var added: Int?
-    public var dlopenMs: Double?
-    public var patchMs: Double?
-    public var error: String?
-    public var needsRebuild: Bool?
-    public var type: String?
-    public var reason: String?
-}
-
-public struct AgentRefresh: Decodable, Sendable {
-    public var ok: Bool
-    public var hosts: Int?
-    public var ms: Double?
-    public var error: String?
-}
-
-public struct AgentSnapshot: Decodable, Sendable {
-    public var ok: Bool
-    public var path: String?
-    /// The PNG, base64, when the command had no path (a device app).
-    public var png: String?
-    public var error: String?
-}
-
-/// The reply to `put`: where the agent stored the bytes.
-public struct AgentPut: Decodable, Sendable {
-    public var ok: Bool
-    public var path: String?
-    public var error: String?
+    /// Whether the agent speaks the protocol of this CLI.
+    public var speaksThisProtocol: Bool { `protocol` == agentProtocolVersion }
 }
 
 public struct UIElement: Codable, Sendable, Equatable {
@@ -57,21 +25,80 @@ public struct UIElement: Codable, Sendable, Equatable {
     public var frame: [Double]
 }
 
-public struct AgentUI: Decodable, Sendable {
-    public var ok: Bool
-    public var elements: [UIElement]?
+/// What the app answered to a patch.
+public struct PatchLoad: Sendable, Equatable {
+    public enum Answer: Sendable, Equatable {
+        /// The patch is in the app. `generation` is the app's count of patches, and `ms`
+        /// the time of dlopen and the redirects.
+        case loaded(generation: Int?, ms: Int)
+        /// The agent's layout guard refused the patch: the stored layout of `type`, a
+        /// descriptor symbol, differs from the app's.
+        case needsRebuild(type: String?, reason: String?, error: String)
+        /// The app did not take the patch.
+        case refused(String)
+    }
+
+    public var answer: Answer
+    /// A device app: the time to send it the patch, in ms. Nil for a simulator or macOS app.
+    public var transferMs: Int?
 }
 
-public struct AgentTap: Decodable, Sendable {
-    public var ok: Bool
-    public var element: UIElement?
-    public var error: String?
+/// No element took the tap. The description is the agent's reason.
+public struct TapRefused: Error, CustomStringConvertible, Sendable {
+    public let description: String
 }
 
-/// A connection to SwapifyAgent inside the app: one command per line, one JSON
-/// object per line back. Each connection starts with `auth <token>`. A simulator or
-/// macOS app listens on 127.0.0.1. A device app listens on the device, and the CLI
-/// reaches it through the CoreDevice tunnel address.
+// The replies as they are on the wire. See docs/protocol.md.
+
+private struct LoadReply: Decodable {
+    var ok: Bool
+    var generation: Int?
+    var dlopenMs: Double?
+    var patchMs: Double?
+    var error: String?
+    var needsRebuild: Bool?
+    var type: String?
+    var reason: String?
+}
+
+private struct RefreshReply: Decodable {
+    var ok: Bool
+    var ms: Double?
+    var error: String?
+}
+
+private struct SnapshotReply: Decodable {
+    var ok: Bool
+    var path: String?
+    /// The PNG, base64, when the command had no path (a device app).
+    var png: String?
+    var error: String?
+}
+
+/// The reply to `put`: where the agent stored the bytes.
+private struct PutReply: Decodable {
+    var ok: Bool
+    var path: String?
+    var error: String?
+}
+
+private struct UIReply: Decodable {
+    var ok: Bool
+    var elements: [UIElement]?
+}
+
+private struct TapReply: Decodable {
+    var ok: Bool
+    var element: UIElement?
+    var error: String?
+}
+
+/// SwapifyAgent inside the app, and what it can do: `ping`, `load`, `refresh`,
+/// `snapshot`, `elements`, `visibleText` and `tap`. Only this file knows the wire
+/// protocol: one command per line, one JSON object per line back, and `auth <token>`
+/// first on each connection. A simulator or macOS app listens on 127.0.0.1 and shares
+/// the Mac's files. A device app listens on the device, the CLI reaches it through the
+/// CoreDevice tunnel address, and files travel as bytes.
 public struct Agent: Sendable {
     public var port: UInt16
     /// The device's CoreDevice tunnel address, or nil for a simulator app.
@@ -102,7 +129,87 @@ public struct Agent: Sendable {
         self.workspace = workspace
     }
 
-    public func send<Reply: Decodable>(_ command: String, payload: Data = Data(), as reply: Reply.Type) throws -> Reply {
+    // MARK: Operations
+
+    public func ping() throws -> AgentPing { try send("ping", as: AgentPing.self) }
+
+    /// Loads the patch at `dylib` into the app. A device app cannot read the Mac's
+    /// files, so it gets the bytes first and says where it put them.
+    /// With `sideTypes`, the agent's layout guard skips those classes: SideFields kept
+    /// their objects valid.
+    public func load(_ dylib: URL, sideTypes: [String] = []) throws -> PatchLoad {
+        var path = dylib.path, transfer: Int?
+        if device != nil {
+            let start = ContinuousClock.now
+            let bytes = try Data(contentsOf: dylib)
+            // Named after its folder, which is new for each attempt: dlopen returns the
+            // image it already has for a known path.
+            let name = dylib.deletingLastPathComponent().lastPathComponent + ".dylib"
+            let put = try send("put \(name) \(bytes.count)", payload: bytes, as: PutReply.self)
+            guard put.ok, let stored = put.path else {
+                return PatchLoad(answer: .refused(put.error ?? "The app did not take the patch."))
+            }
+            (path, transfer) = (stored, milliseconds(since: start))
+        }
+        let command = sideTypes.isEmpty ? "load \(path)" : "load-side \(sideTypes.joined(separator: ",")) \(path)"
+        let reply = try send(command, as: LoadReply.self)
+        guard reply.ok else {
+            let error = reply.error ?? "The agent rejected the patch."
+            return PatchLoad(answer: reply.needsRebuild == true
+                             ? .needsRebuild(type: reply.type, reason: reply.reason, error: error) : .refused(error),
+                             transferMs: transfer)
+        }
+        return PatchLoad(answer: .loaded(generation: reply.generation, ms: Int((reply.dlopenMs ?? 0) + (reply.patchMs ?? 0))),
+                         transferMs: transfer)
+    }
+
+    /// Redraws what the last patch changed. Returns the time in ms, and the agent's
+    /// message when it could not.
+    public func refresh() throws -> (ms: Int, error: String?) {
+        let reply = try send("refresh", as: RefreshReply.self)
+        return (Int(reply.ms ?? 0), reply.ok ? nil : reply.error ?? "SwiftUI refresh failed.")
+    }
+
+    /// Renders the app into a PNG at `file`, and returns the path of the PNG. A simulator
+    /// or macOS app writes it. A device app sends the PNG back, and this side writes it.
+    public func snapshot(to file: URL) throws -> String {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if device != nil {
+            let reply = try send("snapshot", as: SnapshotReply.self)
+            guard reply.ok, let png = reply.png.flatMap({ Data(base64Encoded: $0) }) else {
+                throw SwapifyError(reply.error.map { $0 == "no visible window" ? "The app is not on screen." : $0 }
+                                   ?? "Snapshot failed")
+            }
+            try png.write(to: file)
+            return file.path
+        }
+        let reply = try send("snapshot \(file.path)", as: SnapshotReply.self)
+        guard reply.ok, let written = reply.path else { throw SwapifyError(reply.error ?? "Snapshot failed") }
+        return written
+    }
+
+    /// The visible accessibility elements, top to bottom.
+    public func elements() throws -> [UIElement] {
+        try send("ui", as: UIReply.self).elements ?? []
+    }
+
+    /// Accessibility labels on screen, top to bottom, without repeats.
+    public func visibleText() throws -> [String] {
+        var seen = Set<String>()
+        return try elements().map(\.label).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// Activates the visible element with this accessibility label or identifier, and
+    /// returns it. Throws `TapRefused` when no element took the tap.
+    public func tap(_ label: String) throws -> UIElement? {
+        let reply = try send("tap \(label)", as: TapReply.self)
+        guard reply.ok else { throw TapRefused(description: reply.error ?? "The element did not respond to activation.") }
+        return reply.element
+    }
+
+    // MARK: The wire
+
+    func send<Reply: Decodable>(_ command: String, payload: Data = Data(), as reply: Reply.Type) throws -> Reply {
         let line = try sendRaw(command, payload: payload)
         do {
             return try JSONDecoder().decode(Reply.self, from: Data(line.utf8))
@@ -111,10 +218,8 @@ public struct Agent: Sendable {
         }
     }
 
-    public func ping() throws -> AgentPing { try send("ping", as: AgentPing.self) }
-
     /// Sends one command line, then `payload` as raw bytes, and returns the reply line.
-    public func sendRaw(_ command: String, payload: Data = Data()) throws -> String {
+    func sendRaw(_ command: String, payload: Data = Data()) throws -> String {
         guard let device else { return try exchange(command, payload: payload) }
         do {
             return try exchange(command, payload: payload)

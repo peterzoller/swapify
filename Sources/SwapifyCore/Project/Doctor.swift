@@ -122,7 +122,7 @@ public struct Doctor: Sendable {
             return Check(name: "App", status: .warning, detail: session.deviceName == nil
                          ? "Not answering on port \(session.port). It is closed, suspended, or crashed." : "\(error)")
         }
-        if ping.protocol != agentProtocolVersion {
+        if !ping.speaksThisProtocol {
             return Check(name: "App", status: .failure,
                          detail: "Agent protocol \(ping.protocol ?? 0), CLI protocol \(agentProtocolVersion). Run `swapify run`.")
         }

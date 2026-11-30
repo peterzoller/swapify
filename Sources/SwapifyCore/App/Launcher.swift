@@ -258,12 +258,12 @@ public struct Launcher: Sendable {
         var answered: ContinuousClock.Instant?
         while true {
             if let ping = try? agent.ping(), ping.bundleID == bundleID {
-                guard (ping.protocol ?? 0) == agentProtocolVersion else {
+                guard ping.speaksThisProtocol else {
                     throw SwapifyError("The agent speaks protocol \(ping.protocol ?? 0), this CLI \(agentProtocolVersion). Reinstall swapify.")
                 }
                 let first = answered ?? .now
                 answered = first
-                let elements = (try? agent.send("ui", as: AgentUI.self))?.elements ?? []
+                let elements = (try? agent.elements()) ?? []
                 if !elements.isEmpty || ContinuousClock.now - first > settle { return ping }
             }
             try check()

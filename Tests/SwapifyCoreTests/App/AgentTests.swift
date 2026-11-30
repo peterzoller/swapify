@@ -79,6 +79,147 @@ import Testing
     }
 }
 
+/// Each operation of `Agent` against the fake agent: the line it sends, and what it
+/// makes of the reply.
+@Suite struct AgentOperationTests {
+    private func simulatorApp(_ fake: FakeAgent) -> Agent { Agent(port: fake.port, token: "secret") }
+
+    /// An agent as `Agent(session:)` makes it for an app on a device.
+    private func deviceApp(_ fake: FakeAgent) -> Agent {
+        var agent = Agent(port: fake.port, host: "127.0.0.1", token: "secret")
+        agent.device = Device(udid: "U", name: "Phone", developerMode: true)
+        return agent
+    }
+
+    private func temporaryFolder() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("swapify-\(UUID().uuidString)")
+    }
+
+    @Test func aSimulatorAppLoadsThePatchFromTheMacsDisk() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["load": #"{"ok":true,"generation":3,"dlopenMs":1.4,"patchMs":2.2}"#])
+        let load = try simulatorApp(fake).load(URL(fileURLWithPath: "/p/7-abcd/patch.dylib"))
+        #expect(load == PatchLoad(answer: .loaded(generation: 3, ms: 3), transferMs: nil))
+        #expect(fake.lines() == ["auth secret", "load /p/7-abcd/patch.dylib"])
+    }
+
+    @Test func aPatchWithSideFieldsNamesItsClasses() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["load-side": #"{"ok":true,"generation":4}"#])
+        let load = try simulatorApp(fake).load(URL(fileURLWithPath: "/p/8-abcd/side.dylib"), sideTypes: ["$s4Demo1ACMn", "$s4Demo1BCMn"])
+        #expect(load.answer == .loaded(generation: 4, ms: 0))
+        #expect(fake.lines() == ["auth secret", "load-side $s4Demo1ACMn,$s4Demo1BCMn /p/8-abcd/side.dylib"])
+    }
+
+    /// A device app cannot read the Mac's files: it gets the bytes, and loads its own copy.
+    @Test func aDeviceAppGetsTheBytesOfThePatchFirst() throws {
+        let folder = temporaryFolder().appendingPathComponent("7-abcd")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let bytes = Data([0xCF, 0xFA, 0xED, 0xFE, 0x0A, 0x00, 0x0A])  // line feeds too: the bytes are not lines
+        try bytes.write(to: folder.appendingPathComponent("patch.dylib"))
+        let fake = try FakeAgent(token: "secret", replies: ["put": #"{"ok":true,"path":"/app/tmp/7-abcd.dylib"}"#,
+                                                            "load": #"{"ok":true,"generation":1}"#])
+        let load = try deviceApp(fake).keepingConnection().load(folder.appendingPathComponent("patch.dylib"))
+        #expect(load.answer == .loaded(generation: 1, ms: 0))
+        #expect(load.transferMs != nil)
+        #expect(fake.lines() == ["auth secret", "put 7-abcd.dylib 7", "load /app/tmp/7-abcd.dylib"])
+        #expect(fake.receivedPayloads() == [bytes])
+    }
+
+    @Test func aDeviceAppThatDoesNotTakeTheBytesLoadsNothing() throws {
+        let folder = temporaryFolder().appendingPathComponent("7-abcd")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: folder.appendingPathComponent("patch.dylib"))
+        let fake = try FakeAgent(token: "secret", replies: ["put": #"{"ok":false,"error":"no space left"}"#])
+        let load = try deviceApp(fake).keepingConnection().load(folder.appendingPathComponent("patch.dylib"))
+        #expect(load == PatchLoad(answer: .refused("no space left"), transferMs: nil))
+        #expect(fake.lines() == ["auth secret", "put 7-abcd.dylib 3"])
+    }
+
+    @Test func theAgentsLayoutGuardAsksForARebuild() throws {
+        let reply = #"{"ok":false,"needsRebuild":true,"type":"$s4Demo5ModelCMn","reason":"a stored property was added","error":"layout changed"}"#
+        let fake = try FakeAgent(token: "secret", replies: ["load": reply])
+        let load = try simulatorApp(fake).load(URL(fileURLWithPath: "/p/1-a/patch.dylib"))
+        #expect(load.answer == .needsRebuild(type: "$s4Demo5ModelCMn", reason: "a stored property was added", error: "layout changed"))
+        _ = fake.lines()
+    }
+
+    @Test func aPatchTheAppRejectsCarriesItsReason() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["load": #"{"ok":false,"error":"dlopen: symbol not found"}"#])
+        #expect(try simulatorApp(fake).load(URL(fileURLWithPath: "/p/1-a/patch.dylib")).answer == .refused("dlopen: symbol not found"))
+        _ = fake.lines()
+        let silent = try FakeAgent(token: "secret", replies: ["load": #"{"ok":false}"#])
+        #expect(try simulatorApp(silent).load(URL(fileURLWithPath: "/p/1-a/patch.dylib")).answer == .refused("The agent rejected the patch."))
+        _ = silent.lines()
+    }
+
+    @Test func refreshGivesItsTimeAndItsFailure() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["refresh": #"{"ok":true,"hosts":2,"ms":12.7}"#])
+        let refresh = try simulatorApp(fake).refresh()
+        #expect(refresh.ms == 12 && refresh.error == nil)
+        #expect(fake.lines() == ["auth secret", "refresh"])
+        let failing = try FakeAgent(token: "secret", replies: ["refresh": #"{"ok":false}"#])
+        #expect(try simulatorApp(failing).refresh().error == "SwiftUI refresh failed.")
+        _ = failing.lines()
+    }
+
+    /// A simulator or macOS app writes the PNG: the command carries the path.
+    @Test func aSimulatorAppWritesItsSnapshot() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("screens/reload-1.png")
+        let fake = try FakeAgent(token: "secret", replies: ["snapshot": #"{"ok":true,"path":"\#(file.path)"}"#])
+        #expect(try simulatorApp(fake).snapshot(to: file) == file.path)
+        #expect(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))  // for the app to write into
+        #expect(fake.lines() == ["auth secret", "snapshot \(file.path)"])
+    }
+
+    /// A device app sends the PNG back, and this side writes it.
+    @Test func aDeviceAppSendsItsSnapshot() throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("screens/reload-1.png")
+        let png = Data([0x89, 0x50, 0x4E, 0x47])
+        let fake = try FakeAgent(token: "secret", replies: ["snapshot": #"{"ok":true,"png":"\#(png.base64EncodedString())"}"#])
+        #expect(try deviceApp(fake).keepingConnection().snapshot(to: file) == file.path)
+        #expect(try Data(contentsOf: file) == png)
+        #expect(fake.lines() == ["auth secret", "snapshot"])
+    }
+
+    @Test func aDeviceAppOffScreenSaysSo() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["snapshot": #"{"ok":false,"error":"no visible window"}"#])
+        let file = temporaryFolder().appendingPathComponent("a.png")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        #expect { try deviceApp(fake).keepingConnection().snapshot(to: file) } throws: { "\($0)" == "The app is not on screen." }
+        _ = fake.lines()
+    }
+
+    @Test func visibleTextIsEachLabelOnce() throws {
+        let element = { (label: String) in #"{"label":"\#(label)","value":"","traits":[],"frame":[0,0,10,10]}"# }
+        let reply = #"{"ok":true,"elements":[\#(["Save", "", "Save", "Cancel"].map(element).joined(separator: ","))]}"#
+        let fake = try FakeAgent(token: "secret", replies: ["ui": reply])
+        do {
+            let agent = simulatorApp(fake).keepingConnection()
+            #expect(try agent.elements().map(\.label) == ["Save", "", "Save", "Cancel"])
+            #expect(try agent.visibleText() == ["Save", "Cancel"])
+        }
+        #expect(fake.lines() == ["auth secret", "ui", "ui"])
+    }
+
+    @Test func tapGivesTheElementThatTookIt() throws {
+        let reply = #"{"ok":true,"element":{"label":"Save changes","value":"","traits":["button"],"frame":[0,0,10,10]}}"#
+        let fake = try FakeAgent(token: "secret", replies: ["tap": reply])
+        #expect(try simulatorApp(fake).tap("save")?.label == "Save changes")
+        #expect(fake.lines() == ["auth secret", "tap save"])
+    }
+
+    @Test func aTapThatNoElementTookIsRefusedWithTheAgentsReason() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["tap": #"{"ok":false,"error":"No visible element is labeled Nope."}"#])
+        #expect { try simulatorApp(fake).tap("Nope") } throws: { ($0 as? TapRefused)?.description == "No visible element is labeled Nope." }
+        _ = fake.lines()
+    }
+}
+
 @Suite struct LaunchTests {
     /// An app with no accessibility elements, such as a game view: the fake agent's `ui`
     /// has none. The launch must not wait for elements that never come.
@@ -116,22 +257,27 @@ import Testing
 }
 
 /// Accepts connections on 127.0.0.1 and answers like the agent: `auth`, then one reply
-/// per command. It closes a connection at the command after the first `answers`.
+/// per command: the one in `replies` for the command's first word, or a ping's. It reads
+/// the bytes that follow a `put`. It closes a connection at the command after the first
+/// `answers`.
 private final class FakeAgent: @unchecked Sendable {
     let port: UInt16
     private let fd: Int32
     private let token: String
     private let answers: Int
+    private let replies: [String: String]
     private let lock = NSLock()
     private var received: [String] = []
+    private var payloads: [Data] = []
     private var stopping = false
     private let done = DispatchSemaphore(value: 0)
 
-    init(token: String, answers: Int = .max) throws {
+    init(token: String, answers: Int = .max, replies: [String: String] = [:]) throws {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         self.fd = fd
         self.token = token
         self.answers = answers
+        self.replies = replies
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
@@ -160,8 +306,8 @@ private final class FakeAgent: @unchecked Sendable {
     private func serve(_ client: Int32) {
         let io = fdopen(client, "r+")
         defer { fclose(io) }
-        var line = [CChar](repeating: 0, count: 512)
-        guard fgets(&line, 512, io) != nil else { return }
+        var line = [CChar](repeating: 0, count: 2048)
+        guard fgets(&line, 2048, io) != nil else { return }
         lock.withLock { received.append(text(line)) }
         guard text(line) == "auth \(token)" else {
             fputs("{\"ok\":false,\"error\":\"not authorized\"}\n", io)
@@ -170,14 +316,26 @@ private final class FakeAgent: @unchecked Sendable {
         fputs("{\"ok\":true}\n", io)
         fflush(io)
         var answered = 0
-        while fgets(&line, 512, io) != nil {
-            lock.withLock { received.append(text(line)) }
+        while fgets(&line, 2048, io) != nil {
+            let command = text(line)
+            lock.withLock { received.append(command) }
             guard answered < answers else { return }
             answered += 1
-            fputs("{\"ok\":true,\"protocol\":2,\"generation\":0,\"bundleID\":\"app\"}\n", io)
+            let words = command.split(separator: " ")
+            if words.first == "put", let size = words.last.flatMap({ Int($0) }) {
+                var bytes = [UInt8](repeating: 0, count: size)
+                let count = fread(&bytes, 1, size, io)
+                lock.withLock { payloads.append(Data(bytes.prefix(count))) }
+            }
+            let reply = replies[words.first.map(String.init) ?? ""]
+                ?? #"{"ok":true,"protocol":2,"generation":0,"bundleID":"app"}"#
+            fputs(reply + "\n", io)
             fflush(io)
         }
     }
+
+    /// The bytes of each `put`, after `lines()`.
+    func receivedPayloads() -> [Data] { lock.withLock { payloads } }
 
     private func text(_ line: [CChar]) -> String {
         String(decoding: line.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)

@@ -105,8 +105,8 @@ public struct Reloader: Sendable {
         }
         report.timings.compile = milliseconds(since: start)
 
-        let dylib = directory.appendingPathComponent("patch.dylib").path
-        let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".o" }, output: dylib))
+        let dylib = directory.appendingPathComponent("patch.dylib")
+        let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".o" }, output: dylib.path))
         guard link.succeeded else {
             report.errors = ["Linking the patch failed:", link.output]
             return (report, false)
@@ -199,8 +199,8 @@ public struct Reloader: Sendable {
             }
             report.timings.compile += milliseconds(since: sideStart)
             // Another path than a patch that was loaded and refused: dlopen knows that one.
-            let dylib = directory.appendingPathComponent("side.dylib").path
-            let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".side.o" }, output: dylib))
+            let dylib = directory.appendingPathComponent("side.dylib")
+            let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".side.o" }, output: dylib.path))
             guard link.succeeded else {
                 report.status = .failed
                 report.errors = ["Linking the side-field patch failed:", link.output]
@@ -249,8 +249,7 @@ public struct Reloader: Sendable {
         return errors.isEmpty ? outputs : errors
     }
 
-    /// A device patch: guarded, built and signed on the Mac (DevicePatches), then sent to
-    /// the app, which cannot read the Mac's files.
+    /// A device patch: guarded, built and signed on the Mac (DevicePatches).
     private func reloadOnDevice(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL,
                                 report: ReloadReport, snapshot: Bool, start: ContinuousClock.Instant) throws -> ReloadReport {
         var report = report
@@ -274,80 +273,48 @@ public struct Reloader: Sendable {
         case .built(let dylib, let compile, let link):
             report.timings.compile += compile
             report.timings.link = link
-            let sent = ContinuousClock.now
-            let bytes = try Data(contentsOf: dylib)
-            let put = try agent.send("put \(directory.lastPathComponent).dylib \(bytes.count)", payload: bytes, as: AgentPut.self)
-            guard put.ok, let path = put.path else {
-                report.errors = [put.error ?? "The app did not take the patch."]
-                return report
-            }
-            report.timings.transfer = milliseconds(since: sent)
-            return try apply(path, agent: agent, report: report, generation: session.generation + 1,
+            return try apply(dylib, agent: agent, report: report, generation: session.generation + 1,
                              snapshot: snapshot, start: start)
         }
     }
 
-    /// Loads the patch at `dylib` (a path the app can read), refreshes SwiftUI, and
-    /// reads the screen.
+    /// Loads the patch at `dylib`, refreshes the screen, and reads it.
     /// With `sideTypes`, the agent's layout guard skips those classes: SideFields kept their objects valid.
-    private func apply(_ dylib: String, agent: Agent, report: ReloadReport, generation: Int, snapshot: Bool,
+    private func apply(_ dylib: URL, agent: Agent, report: ReloadReport, generation: Int, snapshot: Bool,
                        start: ContinuousClock.Instant, sideTypes: [String] = []) throws -> ReloadReport {
         var report = report
         var session = workspace.loadSession()
-        let command = sideTypes.isEmpty ? "load \(dylib)" : "load-side \(sideTypes.joined(separator: ",")) \(dylib)"
-        let load = try agent.send(command, as: AgentLoad.self)
-        guard load.ok else {
-            if load.needsRebuild == true {
-                report.status = .needsRebuild
-                report.changedType = load.type.map(Self.demangle)
-                report.changedKind = load.type.flatMap(Self.kind)
-                report.reason = load.reason
-            }
-            report.errors = [load.error ?? "The agent rejected the patch."]
+        let load = try agent.load(dylib, sideTypes: sideTypes)
+        report.timings.transfer = load.transferMs
+        switch load.answer {
+        case .refused(let error):
+            report.errors = [error]
             return report
+        case .needsRebuild(let type, let reason, let error):
+            report.status = .needsRebuild
+            report.changedType = type.map(Self.demangle)
+            report.changedKind = type.flatMap(Self.kind)
+            report.reason = reason
+            report.errors = [error]
+            return report
+        case .loaded(let loaded, let ms):
+            session.generation = loaded ?? generation
+            report.timings.patch = ms
         }
-        session.generation = load.generation ?? generation
         try workspace.save(session)
         report.generation = session.generation
-        report.timings.patch = Int((load.dlopenMs ?? 0) + (load.patchMs ?? 0))
 
-        let refresh = try agent.send("refresh", as: AgentRefresh.self)
-        report.timings.refresh = Int(refresh.ms ?? 0)
+        let refresh = try agent.refresh()
+        report.timings.refresh = refresh.ms
         report.status = .live
-        if !refresh.ok { report.errors = [refresh.error ?? "SwiftUI refresh failed."] }
+        if let error = refresh.error { report.errors = [error] }
 
         if snapshot {
-            report.screenshot = try? capture(agent, name: "reload-\(session.generation)")
-            report.visibleText = try? visibleText(agent)
+            report.screenshot = try? agent.snapshot(to: workspace.screens.appendingPathComponent("reload-\(session.generation).png"))
+            report.visibleText = try? agent.visibleText()
         }
         report.timings.total = milliseconds(since: start)
         return report
-    }
-
-    /// Renders the app into a PNG inside the agent and returns its path. A device app
-    /// sends the PNG back, and the CLI writes it.
-    public func capture(_ agent: Agent, name: String) throws -> String {
-        try FileManager.default.createDirectory(at: workspace.screens, withIntermediateDirectories: true)
-        let path = workspace.screens.appendingPathComponent(name + ".png").path
-        if agent.device != nil {
-            let reply = try agent.send("snapshot", as: AgentSnapshot.self)
-            guard reply.ok, let png = reply.png.flatMap({ Data(base64Encoded: $0) }) else {
-                throw SwapifyError(reply.error.map { $0 == "no visible window" ? "The app is not on screen." : $0 }
-                                   ?? "Snapshot failed")
-            }
-            try png.write(to: URL(fileURLWithPath: path))
-            return path
-        }
-        let reply = try agent.send("snapshot \(path)", as: AgentSnapshot.self)
-        guard reply.ok, let written = reply.path else { throw SwapifyError(reply.error ?? "Snapshot failed") }
-        return written
-    }
-
-    /// Accessibility labels on screen, top to bottom, without repeats.
-    public func visibleText(_ agent: Agent) throws -> [String] {
-        var seen = Set<String>()
-        return (try agent.send("ui", as: AgentUI.self).elements ?? [])
-            .map(\.label).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     /// The kind of a nominal type descriptor symbol, `$s…CMn`: "class", "struct" or "enum".
