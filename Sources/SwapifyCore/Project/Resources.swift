@@ -4,8 +4,9 @@ import Foundation
 /// `<prefix>/lib/swapify` and `<prefix>/share/swapify`. A source checkout
 /// builds the agent on demand into `.build/agent`.
 public enum Resources {
+    /// This file is Sources/SwapifyCore/Project/Resources.swift.
     static let sourceRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     static var prefix: URL {
         URL(fileURLWithPath: realPath(Bundle.main.executablePath ?? CommandLine.arguments[0]))
