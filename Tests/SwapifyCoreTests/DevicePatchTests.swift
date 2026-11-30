@@ -41,7 +41,7 @@ struct DevicePatchTests {
         #expect(session.recordReload(of: files, root: workspace.root.path) == nil)
         let directory = workspace.patches.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let sources = try Reloader(workspace: workspace).patchSources(files, session: session, directory: directory)
+        let sources = try Reloader(workspace: workspace).patchSources(session.filesToCompile(for: files), session: session, directory: directory)
         return try DevicePatches(workspace: workspace).build(sources: sources, session: session, directory: directory)
     }
 

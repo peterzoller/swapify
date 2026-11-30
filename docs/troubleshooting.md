@@ -26,7 +26,7 @@ The edit added, removed, renamed, or retyped a stored property, or added or remo
 
 ## A reload is slow
 
-Its time is the compile time of the slowest file changed since the last build: each reload compiles all of them, in parallel. Large files with many macros, such as TCA reducers, take longer to type-check. Splitting views into smaller files makes reloads faster.
+Its time is the compile time of the slowest file in the patch: the edited file, and the files changed earlier that it needs, in parallel. Large files with many macros, such as TCA reducers, take longer to type-check. Splitting views into smaller files makes reloads faster. After a new stored property of a class goes live, every reload compiles all the files changed since the build, until the next `swapify run`.
 
 ## The build fails only with swapify
 

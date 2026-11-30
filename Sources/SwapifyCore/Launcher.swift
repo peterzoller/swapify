@@ -71,6 +71,7 @@ public struct Launcher: Sendable {
                                + "Delete \(workspace.derivedData.path) and build again.")
         }
         try BuiltFiles(workspace: workspace).save(Array(session.commands.keys), builtSince: started)
+        try? FileManager.default.removeItem(at: workspace.links)  // of the files changed since the last build
         if device != nil { try DevicePatches(workspace: workspace).prepare(app: app.path) }
         session.appPath = app.path.path
         session.bundleID = app.bundleID
@@ -125,6 +126,7 @@ public struct Launcher: Sendable {
         session.generation = 0
         session.runningOn = .simulator
         try workspace.save(session)
+        workspace.removeReloadFiles()
         try simulator.launch(bundleID: bundleID, on: device, agent: agentDylib, port: session.port,
                              token: session.token ?? "", console: workspace.consoleLog)
 
@@ -147,10 +149,20 @@ public struct Launcher: Sendable {
 
         var report = LaunchReport(udid: device, bundleID: bundleID, port: session.port,
                                   console: workspace.consoleLog.path)
-        if let file = session.commands.keys.sorted().first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            report.warmup = try Reloader(workspace: workspace).reload(files: [file], snapshot: false, markChanged: false)
-        }
+        report.warmup = try warmUp(session)
         return report
+    }
+
+    /// The first reload of a process pays a one-time dlopen cost. This reloads one
+    /// unchanged file to pay it, which also checks the whole pipeline: the smallest file
+    /// that has a copy from the build, so that the layout guard runs too.
+    private func warmUp(_ session: Session) throws -> ReloadReport? {
+        let built = BuiltFiles(workspace: workspace)
+        let size = { (file: String) in ((try? FileManager.default.attributesOfItem(atPath: file))?[.size] as? NSNumber)?.intValue }
+        let files = session.commands.keys.compactMap { file in size(file).map { (file, $0) } }
+        guard let file = files.filter({ built.hasCopy(of: $0.0) }).min(by: { ($0.1, $0.0) < ($1.1, $1.0) })?.0
+                ?? files.map(\.0).min() else { return nil }
+        return try Reloader(workspace: workspace).reload(files: [file], snapshot: false, markChanged: false)
     }
 
     /// Installs the device build, signs the agent with the app's identity, copies it
@@ -177,6 +189,7 @@ public struct Launcher: Sendable {
         session.token = Session.newToken()
         session.generation = 0
         session.runningOn = .device
+        workspace.removeReloadFiles()
         session.consolePID = try device.launch(
             bundleID: bundleID,
             environment: ["DYLD_INSERT_LIBRARIES": agentPath, "SWAPIFY_PORT": String(session.port),
@@ -214,9 +227,7 @@ public struct Launcher: Sendable {
                                   console: workspace.consoleLog.path)
         report.device = device.name
         report.traced = ping?.traced
-        if let file = session.commands.keys.sorted().first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            report.warmup = try Reloader(workspace: workspace).reload(files: [file], snapshot: false, markChanged: false)
-        }
+        report.warmup = try warmUp(session)
         return report
     }
 
@@ -242,6 +253,7 @@ public struct Launcher: Sendable {
         session.generation = 0
         session.runningOn = .mac
         try workspace.save(session)
+        workspace.removeReloadFiles()
         try? FileManager.default.removeItem(at: workspace.consoleLog)
         let console = workspace.consoleLog.path
         let open = try Shell.run(["/usr/bin/open", "-n", "--env", "DYLD_INSERT_LIBRARIES=\(agentDylib.path)",
@@ -265,9 +277,7 @@ public struct Launcher: Sendable {
             Thread.sleep(forTimeInterval: 0.2)
         }
         var report = LaunchReport(udid: "macOS", bundleID: bundleID, port: session.port, console: console)
-        if let file = session.commands.keys.sorted().first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            report.warmup = try Reloader(workspace: workspace).reload(files: [file], snapshot: false, markChanged: false)
-        }
+        report.warmup = try warmUp(session)
         return report
     }
 

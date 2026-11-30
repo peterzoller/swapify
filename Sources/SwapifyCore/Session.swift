@@ -170,6 +170,26 @@ public struct Workspace: Sendable {
     /// Device builds: the symbols the app exports, which patches bind to.
     public var exports: URL { stateDirectory.appendingPathComponent("exports.txt") }
 
+    /// Removes the directories of earlier patches, all but the newest `keeping`: each
+    /// reload writes the IR, objects and library of every file it compiles. A library that
+    /// the app has loaded stays mapped when its file goes.
+    func prunePatches(keeping: Int = 8) {
+        let directories = ((try? FileManager.default.contentsOfDirectory(
+            at: patches, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+            .sorted { $0.1 > $1.1 }
+        for (directory, _) in directories.dropFirst(keeping) { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// After a launch, no patch is loaded: removes every patch, and the screenshots that
+    /// reloads took. Screenshots that a person or an agent asked for stay.
+    func removeReloadFiles() {
+        try? FileManager.default.removeItem(at: patches)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: screens.path)) ?? [] where name.hasPrefix("reload-") {
+            try? FileManager.default.removeItem(at: screens.appendingPathComponent(name))
+        }
+    }
+
     /// The compile commands of the last builds for `platform`, kept while the session has
     /// another platform's. A build prints commands only for the files it compiles, so a
     /// build for a platform that was built before needs the ones it printed then.

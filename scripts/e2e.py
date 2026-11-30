@@ -150,6 +150,8 @@ try:
     buttons = [label for label in labels() if label in ("Write the agent", "Patch chain roots", "Refresh SwiftUI")]
     check("model behavior change runs", result["status"] == "live" and tapped and buttons[-1] == "Write the agent",
           {"reload": result, "buttons": buttons})
+    # The view's file changed before, but only its function bodies: this patch does not need it.
+    check("a patch compiles only the files it needs", result.get("compiled") == [model], result.get("compiled"))
     shown = labels()
     check("patched code counts in the app's static", "3 toggles" in shown, shown)
 

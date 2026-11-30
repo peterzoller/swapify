@@ -11,10 +11,11 @@ struct PatchSource: Sendable, Equatable {
 
 /// Which files a patch compiles, and with which build commands.
 ///
-/// A patch compiles every file changed since the last build: each file reloaded
-/// since then, and each new file. A type that did not exist at build time can only
-/// be used by these files, so the code that creates it and the code that reads it
-/// always come from the same patch. See docs/architecture.md, "New files".
+/// The changed files are those reloaded since the last build, and the new files. A type
+/// that did not exist at build time can only be used by these files, so the code that
+/// creates it and the code that reads it must come from the same patch. A patch
+/// compiles the files it was asked for and the changed files linked to them (FileLinks),
+/// which can be all of them. See docs/architecture.md, "New files".
 extension Session {
     /// For a file the build did not compile: the file whose command it borrows. That
     /// is the first compiled file, by path, in the nearest folder that has one: the
@@ -63,7 +64,7 @@ extension Session {
         return session
     }
 
-    /// The files a patch for `files` compiles: those, every file reloaded since the
+    /// The most a patch for `files` compiles: those, every file reloaded since the
     /// build, and every new file. Sorted.
     func filesToCompile(for files: [String]) -> [String] {
         Set(files + changed + borrowed.keys).sorted()

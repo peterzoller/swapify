@@ -16,8 +16,8 @@ public struct ProcessResult: Sendable {
 }
 
 public enum Shell {
-    /// Runs a program found on PATH and returns its exit status and combined
-    /// output. If `log` is set, the output goes to that file instead.
+    /// Runs a program, by its path or found on PATH, and returns its exit status and
+    /// combined output. If `log` is set, the output goes to that file instead.
     @discardableResult
     public static func run(
         _ arguments: [String],
@@ -25,8 +25,10 @@ public enum Shell {
         log: URL? = nil
     ) throws -> ProcessResult {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = arguments
+        // A path runs as it is: `env` is one more process for each compile and link.
+        let direct = arguments.first?.hasPrefix("/") == true
+        process.executableURL = URL(fileURLWithPath: direct ? arguments[0] : "/usr/bin/env")
+        process.arguments = direct ? Array(arguments.dropFirst()) : arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
         let pipe = Pipe()
         if let log {

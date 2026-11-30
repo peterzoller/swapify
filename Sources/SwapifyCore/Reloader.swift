@@ -42,28 +42,43 @@ public struct Reloader: Sendable {
 
         // dlopen returns the image it already loaded for a known path, so every
         // attempt, failed ones too, gets a new directory.
+        workspace.prunePatches()
         let generation = session.generation + 1
         let directory = workspace.patches.appendingPathComponent("\(generation)-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let sources = try patchSources(paths, session: session, directory: directory)
-        report.compiled = sources.map(\.file)
-
         // Each file with its build command, as the only primary file, in parallel, to IR.
-        let units: [PatchCompiler.Unit]
-        switch try PatchCompiler(workspace: workspace).compile(sources, session: session, directory: directory) {
-        case .failed(let errors):
+        let units: [PatchCompiler.Unit], links: [FileLinks]
+        switch try compile(paths, session: session, directory: directory) {
+        case .failed(let errors, let files):
+            report.compiled = files
             report.status = .compileError
             report.errors = errors
             try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: errors)))
             return report
-        case .compiled(let compiled):
-            units = compiled
+        case .compiled(let compiled, let compiledLinks):
+            (units, links) = (compiled, compiledLinks)
         }
+        report.compiled = units.map(\.source.file)
         try workspace.save(session)
         report.timings.compile = milliseconds(since: start)
+        let (result, sideFields) = try load(units, session: session, agent: agent, directory: directory, report: report,
+                                            generation: generation, snapshot: snapshot, start: start)
+        if result.status == .live {
+            // What each file of the patch is linked to, for the next patch. Files of a patch
+            // with side fields get none, so they are in every later patch: code in any file
+            // can reach such a class's fields, and the rewrite must see it.
+            for (unit, links) in zip(units, links) { try workspace.saveLinks(sideFields ? nil : links, of: unit.source.file) }
+        }
+        return result
+    }
+
+    /// Guards, links and loads compiled files. Also returns whether the patch has side fields.
+    private func load(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL, report: ReloadReport,
+                      generation: Int, snapshot: Bool, start: ContinuousClock.Instant) throws -> (ReloadReport, sideFields: Bool) {
+        var report = report
         if session.runningOn == .device {
-            return try reloadOnDevice(units, session: session, agent: agent, directory: directory, report: report,
-                                      snapshot: snapshot, start: start)
+            return (try reloadOnDevice(units, session: session, agent: agent, directory: directory, report: report,
+                                       snapshot: snapshot, start: start), false)
         }
 
         // The layout guard, before anything is linked or loaded: a patch that the app must
@@ -74,9 +89,9 @@ public struct Reloader: Sendable {
             report.changedKind = Self.kind(change.type)
             report.reason = change.reason
             report.errors = ["layout changed"]
-            guard report.changedKind == "class" else { return report }
-            return try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: report,
-                                            generation: generation, snapshot: snapshot, start: start)
+            guard report.changedKind == "class" else { return (report, false) }
+            return (try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: report,
+                                             generation: generation, snapshot: snapshot, start: start), true)
         }
 
         // To objects: the IR gets metadata slots (MetadataSlots), and clang compiles it.
@@ -86,7 +101,7 @@ public struct Reloader: Sendable {
         }
         if let failure = objects.first(where: { !$0.succeeded }) {
             report.errors = ["Compiling the patch failed:", failure.output]
-            return report
+            return (report, false)
         }
         report.timings.compile = milliseconds(since: start)
 
@@ -94,14 +109,48 @@ public struct Reloader: Sendable {
         let link = try Shell.run(FrontendCommand.link(units[0].source.command, objects: units.map { $0.stem + ".o" }, output: dylib))
         guard link.succeeded else {
             report.errors = ["Linking the patch failed:", link.output]
-            return report
+            return (report, false)
         }
         report.timings.link = milliseconds(since: start) - report.timings.compile
         let applied = try apply(dylib, agent: agent, report: report, generation: generation, snapshot: snapshot, start: start)
         // The agent's guard refused what this one could not check: a file with no copy from the build.
-        guard applied.status == .needsRebuild, applied.changedKind == "class" else { return applied }
-        return try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: applied,
-                                        generation: generation, snapshot: snapshot, start: start)
+        guard applied.status == .needsRebuild, applied.changedKind == "class" else { return (applied, false) }
+        return (try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: applied,
+                                         generation: generation, snapshot: snapshot, start: start), true)
+    }
+
+    enum Compiled {
+        /// The files of the patch, and the links of each.
+        case compiled([PatchCompiler.Unit], [FileLinks])
+        /// The compiler's error lines, and the files that were compiled.
+        case failed([String], files: [String])
+    }
+
+    /// Compiles `paths`, and then, in rounds, the other changed files that the patch
+    /// needs: those linked to a file of the patch (FileLinks), and those with no links,
+    /// which a file gets when its patch is loaded. A file of the patch with types that
+    /// are new since the build, and a text that no loaded patch has, needs all of them.
+    private func compile(_ paths: [String], session: Session, directory: URL) throws -> Compiled {
+        let pool = Set(session.filesToCompile(for: paths))
+        var units: [PatchCompiler.Unit] = [], links: [FileLinks] = []
+        var everything = false
+        var next = Array(Set(paths)).sorted()
+        while !next.isEmpty {
+            let sources = try patchSources(next, session: session, directory: directory, startingAt: units.count)
+            switch try PatchCompiler(workspace: workspace).compile(sources, session: session, directory: directory, startingAt: units.count) {
+            case .failed(let errors): return .failed(errors, files: units.map(\.source.file) + next)
+            case .compiled(let compiled):
+                for unit in compiled {
+                    let fresh = FileLinks(unit)
+                    if fresh.definesNewTypes, workspace.currentLinks(of: unit.source.file) == nil { everything = true }
+                    links.append(fresh)
+                }
+                units += compiled
+            }
+            next = FileLinks.needed(from: pool.subtracting(units.map(\.source.file)), compiled: links, everything: everything,
+                                    known: workspace.currentLinks)
+        }
+        return .compiled(units, links)
     }
 
     /// A patch that changes the layout of a class, built with the new stored properties of
@@ -130,7 +179,9 @@ public struct Reloader: Sendable {
             }
             return report
         case .rewritten(let texts, let types, let fields):
-            let classes = types.map { Self.demangle($0).split(separator: ".").last.map(String.init) ?? $0 }
+            // The classes, then the class of each field: `$s…C.name`.
+            let names = Self.demangle(types + fields.map { $0[..<$0.lastIndex(of: ".")!] + "Mn" })
+            let classes = names.prefix(types.count).map { $0.split(separator: ".").last.map(String.init) ?? $0 }
             if let name = SideFields.subclassElsewhere(of: classes, sources: Array(session.commands.keys),
                                                        patched: Set(units.map(\.source.file))) {
                 report.changedType = name
@@ -161,9 +212,8 @@ public struct Reloader: Sendable {
             report.changedKind = nil
             report.reason = nil
             report.errors = []
-            report.sideFields = fields.isEmpty ? nil : fields.map { key in
-                let dot = key.lastIndex(of: ".")!  // `$s…C.name`
-                return Self.demangle(key[..<dot] + "Mn") + key[dot...]
+            report.sideFields = fields.isEmpty ? nil : zip(fields, names.dropFirst(types.count)).map { key, name in
+                name + key[key.lastIndex(of: ".")!...]
             }
             var applied = try apply(dylib, agent: agent, report: report, generation: generation, snapshot: snapshot,
                                     start: start, sideTypes: types)
@@ -172,14 +222,14 @@ public struct Reloader: Sendable {
         }
     }
 
-    /// The compiles of a patch for `paths`: every file changed since the build, each
-    /// with the command that compiles it and the new files of its module as inputs.
-    func patchSources(_ paths: [String], session: Session, directory: URL) throws -> [PatchSource] {
-        try session.filesToCompile(for: paths).enumerated().map { index, file in
+    /// The compiles of `files` for a patch: each with the command that compiles it and
+    /// the new files of its module as inputs. `index` numbers the first one's file list.
+    func patchSources(_ files: [String], session: Session, directory: URL, startingAt index: Int = 0) throws -> [PatchSource] {
+        try files.enumerated().map { offset, file in
             guard let (command, inputs) = session.patchCommand(for: file) else {
                 throw SwapifyError("\(file) has no compile command. Run `\(session.runCommand)`.")
             }
-            let list = directory.appendingPathComponent("\(index).SwiftFileList")
+            let list = directory.appendingPathComponent("\(index + offset).SwiftFileList")
             return PatchSource(file: file, command: try FrontendCommand.adding(inputs, to: command, list: list),
                                isNew: session.commands[file] == nil)
         }
@@ -305,9 +355,16 @@ public struct Reloader: Sendable {
         symbol.hasSuffix("CMn") ? "class" : symbol.hasSuffix("VMn") ? "struct" : symbol.hasSuffix("OMn") ? "enum" : nil
     }
 
-    static func demangle(_ symbol: String) -> String {
-        let output = (try? Shell.run(["xcrun", "swift-demangle", "--simplified", "--compact", symbol]).output) ?? symbol
-        return output.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "nominal type descriptor for ", with: "")
+    static func demangle(_ symbol: String) -> String { demangle([symbol])[0] }
+
+    /// The names of `symbols`, with one run of the demangler for all of them: it prints
+    /// one line for each.
+    static func demangle(_ symbols: [String]) -> [String] {
+        guard !symbols.isEmpty else { return [] }
+        let output = (try? Shell.run(["xcrun", "swift-demangle", "--simplified", "--compact"] + symbols).output) ?? ""
+        let names = output.split(separator: "\n", omittingEmptySubsequences: false).map {
+            $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "nominal type descriptor for ", with: "")
+        }
+        return symbols.enumerated().map { index, symbol in index < names.count && !names[index].isEmpty ? names[index] : symbol }
     }
 }

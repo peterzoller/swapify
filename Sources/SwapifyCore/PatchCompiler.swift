@@ -26,15 +26,16 @@ struct PatchCompiler {
     }
 
     /// Compiles `sources` into `directory`, all at once. The first reload of a file after a
-    /// build also compiles its copy from the build, beside the edit.
-    func compile(_ sources: [PatchSource], session: Session, directory: URL) throws -> Outcome {
+    /// build also compiles its copy from the build, beside the edit. `first` numbers the
+    /// first source's files, for a patch that compiles in several rounds.
+    func compile(_ sources: [PatchSource], session: Session, directory: URL, startingAt first: Int = 0) throws -> Outcome {
         enum Half: Sendable {
             case edit(ProcessResult)
             case original(IRModule?)
         }
         let built = BuiltFiles(workspace: workspace)
         let results = try Shell.parallelMap(Array(sources.enumerated())) { index, source -> (ProcessResult, Unit?) in
-            let stem = directory.appendingPathComponent("\(index)-" + URL(fileURLWithPath: source.file).lastPathComponent).path
+            let stem = directory.appendingPathComponent("\(first + index)-" + URL(fileURLWithPath: source.file).lastPathComponent).path
             let halves = try Shell.parallelMap([true, false]) { edit -> Half in
                 if edit { return .edit(try Shell.run(FrontendCommand.patchIR(source.command, primary: source.file, output: stem + ".ll"))) }
                 guard !source.isNew, let command = session.commands[source.file] else { return .original(nil) }

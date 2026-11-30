@@ -75,18 +75,9 @@ try:
     # where other classes have a size, which is not a layout change.
     open(badge, "a").write("\nimport SwiftUI\n\nfinal class BadgeHost: UIHostingController<Text> {\n"
                            "    override func viewDidLoad() {\n        super.viewDidLoad()\n    }\n}\n")
-    # A view that updates itself after a reload, as InjectionIII's views do.
-    edit(badge, "    private func update() {",
-         "    @objc func injected() {\n        label.text = \"Injected: \\(count)\"\n    }\n\n    private func update() {")
+    badge_text = "Total: 1"
     run = cli("run", *sys.argv[1:])
     check("build, launch and warm-up", run.get("launch", {}).get("warmup", {}).get("status") == "live", run)
-
-    # Only the view's file is in this patch. The view sets its own text, and its screen is
-    # not built again: a new badge would show "Count: 0".
-    edit(badge, '"Injected: \\(count)"', '"Reloaded: \\(count)"')
-    result = cli("reload", badge)
-    check("a view with injected() updates itself, and its screen stays",
-          result["status"] == "live" and "Reloaded: 0" in result.get("visibleText", []), result)
 
     # An override that UIKit calls through the Objective-C runtime.
     edit(listing, 'title = "Notes"', 'title = "Inbox"')
@@ -106,6 +97,8 @@ try:
     check("a custom view's code is live and the screen keeps its state",
           tapped and "Count: 1" in shown and result["status"] == "live" and "Total: 1" in result.get("visibleText", []),
           {"before": shown, "reload": result})
+    # The list's file changed before, but only its function bodies: this patch does not need it.
+    check("a patch compiles only the files it needs", result.get("compiled") == [badge], result.get("compiled"))
 
     # A pushed screen stays pushed while its code reloads.
     tapped = tap("• Buy milk")
@@ -137,10 +130,19 @@ try:
         check("a new @objc action is live", result["status"] == "live" and tapped and "• Buy milk" not in shown
               and "Total: 1" in shown, {"tapped": tapped, "ui": shown, "reload": result.get("status")})
 
+        # A view that updates itself after a reload, as InjectionIII's views do. Its screen is
+        # not built again: a new badge would show "Total: 1".
+        edit(badge, "    private func update() {",
+             "    @objc func injected() {\n        label.text = \"Injected: \\(count)\"\n    }\n\n    private func update() {")
+        result = cli("reload", badge)
+        check("a view with injected() updates itself, and its screen stays",
+              result["status"] == "live" and "Injected: 1" in result.get("visibleText", []), result)
+        badge_text = "Injected: 1"
+
     edit(listing, 'title = "Inbox"', "title = missingName")
     result = cli("reload", listing)
     check("compile error is reported and the app keeps running",
-          result["status"] == "compileError" and "Total: 1" in labels(), result)
+          result["status"] == "compileError" and badge_text in labels(), result)
 finally:
     for path, text in originals.items():
         open(path, "w").write(text)
