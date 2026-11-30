@@ -79,10 +79,19 @@ static NSDictionary *handle(NSString *line) {
             return reply;
         });
     // device: with no path the PNG comes back in the reply, because the app cannot write Mac paths.
-    if ([line isEqualToString:@"snapshot"]) return onMain(^{ return SWPSnapshot(nil, 1); });
+    if ([line isEqualToString:@"snapshot"]) return onMain(^{ return SWPSnapshot(nil, 1, CGRectNull); });
     if ([line hasPrefix:@"snapshot "]) {
         NSString *path = [line substringFromIndex:9];
-        return onMain(^{ return SWPSnapshot(path, 1); });
+        return onMain(^{ return SWPSnapshot(path, 1, CGRectNull); });
+    }
+    // Point and ask (Point/Point.m): `swapify listen` asks for the person's request, and
+    // reports how it goes: point-status <id> <working|done|failed> <text>.
+    if ([line isEqualToString:@"point-next"]) return onMain(^{ return SWPPointNext(); });
+    if ([line hasPrefix:@"point-status "]) {
+        NSArray<NSString *> *parts = [[line substringFromIndex:13] componentsSeparatedByString:@" "];
+        if (parts.count < 2) return @{@"ok" : @NO, @"error" : @"usage: point-status <id> <state> <text>"};
+        NSString *text = [[parts subarrayWithRange:NSMakeRange(2, parts.count - 2)] componentsJoinedByString:@" "];
+        return onMain(^{ return SWPPointStatus(parts[0].integerValue, parts[1], text); });
     }
     if ([line isEqualToString:@"ui"] || [line hasPrefix:@"tap "]) {
         if ([onMain(^{ return @{@"enabled" : @(SWPEnableAccessibility())}; })[@"enabled"] boolValue])
@@ -170,7 +179,9 @@ static void serve(int client) {
             NSString *command = unescaped(line);
             NSString *reply = json([command hasPrefix:@"put "] ? receiveFile(io, [command substringFromIndex:4])
                                                                 : handle(command));
-            SWP_LOG("%.400s -> %.240s\n", line, reply.UTF8String);
+            // A listener asks twice a second: only a request is worth a line.
+            if (![command isEqualToString:@"point-next"] || [reply containsString:@"\"request\""])
+                SWP_LOG("%.400s -> %.240s\n", line, reply.UTF8String);
             fprintf(io, "%s\n", reply.UTF8String);
             fflush(io);
         }

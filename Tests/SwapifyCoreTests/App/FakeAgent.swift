@@ -75,7 +75,7 @@ final class FakeAgent: @unchecked Sendable {
                 lock.withLock { payloads.append(Data(bytes.prefix(count))) }
             }
             let reply = replies[words.first.map(String.init) ?? ""]
-                ?? #"{"ok":true,"protocol":2,"generation":0,"bundleID":"app"}"#
+                ?? #"{"ok":true,"protocol":\#(agentProtocolVersion),"generation":0,"bundleID":"app"}"#
             fputs(reply + "\n", io)
             fflush(io)
         }

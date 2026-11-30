@@ -26,7 +26,7 @@ static NSArray<UIWindow *> *visibleWindows(void) {
         if ([scene isKindOfClass:UIWindowScene.class] &&
             scene.activationState == UISceneActivationStateForegroundActive)
             for (UIWindow *window in ((UIWindowScene *)scene).windows)
-                if (!window.hidden && window.alpha > 0) [windows addObject:window];
+                if (!window.hidden && window.alpha > 0 && !SWPIsPointWindow(window)) [windows addObject:window];
     [windows sortUsingComparator:^NSComparisonResult(UIWindow *a, UIWindow *b) {
         return [@(a.windowLevel) compare:@(b.windowLevel)];
     }];
@@ -69,6 +69,8 @@ static NSArray *visibleElements(void) {
     return elements;
 }
 
+NSArray *SWPVisibleElements(void) { return visibleElements(); }
+
 static NSDictionary *describe(id element) {
     UIAccessibilityTraits traits = [element accessibilityTraits];
     NSMutableArray *names = [NSMutableArray array];
@@ -92,6 +94,8 @@ static NSDictionary *describe(id element) {
     };
 }
 
+NSDictionary *SWPDescribeElement(id element) { return describe(element); }
+
 NSDictionary *SWPDescribeUI(void) {
     NSMutableArray *list = [NSMutableArray array];
     for (id element in visibleElements()) [list addObject:describe(element)];
@@ -106,22 +110,26 @@ NSDictionary *SWPDescribeUI(void) {
 
 // Activates the element whose label or identifier equals `query`, else the
 // first element whose label contains it.
-// The view under an accessibility element: UIKit describes a table cell with a proxy
-// element, which is not the cell, so the window is hit-tested at the element's center.
-static UIView *viewUnder(id element) {
-    if ([element isKindOfClass:UIView.class]) return element;
-    CGRect frame = [element accessibilityFrame];
-    CGPoint center = CGPointMake(frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2);
+// The app's view at a point of the screen: the topmost window's that has one there.
+UIView *SWPViewAt(CGPoint screenPoint) {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows.reverseObjectEnumerator) {
-            if (window.hidden) continue;
-            CGPoint point = [window convertPoint:center fromCoordinateSpace:window.screen.coordinateSpace];
+            if (window.hidden || SWPIsPointWindow(window)) continue;
+            CGPoint point = [window convertPoint:screenPoint fromCoordinateSpace:window.screen.coordinateSpace];
             UIView *hit = [window hitTest:point withEvent:nil];
             if (hit) return hit;
         }
     }
     return nil;
+}
+
+// The view under an accessibility element: UIKit describes a table cell with a proxy
+// element, which is not the cell, so the window is hit-tested at the element's center.
+static UIView *viewUnder(id element) {
+    if ([element isKindOfClass:UIView.class]) return element;
+    CGRect frame = [element accessibilityFrame];
+    return SWPViewAt(CGPointMake(frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2));
 }
 
 // A table or collection view cell does not activate: UIKit selects its row through the
@@ -189,7 +197,7 @@ NSDictionary *SWPTap(NSString *query) {
 
 // Renders the app's windows into a PNG. afterScreenUpdates:YES applies pending
 // changes first, so callers need no delay after a refresh.
-NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
+NSDictionary *SWPSnapshot(NSString *path, CGFloat scale, CGRect mark) {
     double start = SWPNowMs();
     NSArray<UIWindow *> *windows = visibleWindows();
     if (!windows.count) {  // device: say why; on a phone the screen can go dark under the app
@@ -208,6 +216,11 @@ NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
         [context fillRect:bounds];
         for (UIWindow *window in windows)
             [window drawViewHierarchyInRect:window.frame afterScreenUpdates:YES];
+        if (CGRectIsNull(mark)) return;
+        UIBezierPath *frame = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(mark, -3, -3) cornerRadius:8];
+        frame.lineWidth = 3;
+        [SWPPointAccent() setStroke];
+        [frame stroke];
     }];
     NSArray *size = @[ @(bounds.size.width * scale), @(bounds.size.height * scale) ];
     if (!png) return @{@"ok" : @NO, @"error" : @"cannot render the screen"};

@@ -15,7 +15,7 @@ BOOL SWPEnableAccessibility(void) { return SWPSwiftUIEnableAccessibility(); }
 // sheet, and its child windows, such as a popover. A window that cannot become key and
 // that NSApp.orderedWindows leaves out is not one a person works in, such as a tooltip.
 static void addWindow(NSWindow *window, NSMutableArray<NSWindow *> *windows) {
-    if (!window || [windows containsObject:window]) return;
+    if (!window || SWPIsPointWindow(window) || [windows containsObject:window]) return;
     addWindow(window.attachedSheet, windows);
     for (NSWindow *child in window.childWindows.reverseObjectEnumerator) addWindow(child, windows);
     if (window.visible && window.contentView && window.alphaValue > 0 &&
@@ -103,6 +103,19 @@ static NSArray *visibleElements(NSWindow *window) {
     return elements;
 }
 
+NSArray *SWPVisibleElements(void) {
+    NSMutableArray *elements = [NSMutableArray array];
+    for (NSWindow *window in visibleWindows()) [elements addObjectsFromArray:visibleElements(window)];
+    return elements;
+}
+
+// The app's view at a point of the screen: the front window's that has one there.
+NSView *SWPViewAt(CGPoint screenPoint) {
+    for (NSWindow *window in visibleWindows())
+        if (NSPointInRect(screenPoint, window.frame)) return [window.contentView hitTest:[window convertPointFromScreen:screenPoint]];
+    return nil;
+}
+
 // The view under an element's center. A table cell answers through a mock element,
 // which is not a view.
 static NSView *viewUnder(id element, NSWindow *window) {
@@ -128,6 +141,8 @@ static NSDictionary *describe(id element, NSWindow *window) {
         @"frame" : @[ @(round(x)), @(round(y)), @(round(frame.size.width)), @(round(frame.size.height)) ],
     };
 }
+
+NSDictionary *SWPDescribeElement(id element) { return describe(element, visibleWindows().firstObject); }
 
 NSDictionary *SWPDescribeUI(void) {
     NSArray<NSWindow *> *windows = visibleWindows();
@@ -191,7 +206,7 @@ NSDictionary *SWPTap(NSString *query) {
 }
 
 // The app's frontmost visible window, rendered from its view tree at `scale`.
-NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
+NSDictionary *SWPSnapshot(NSString *path, CGFloat scale, CGRect mark) {
     double start = SWPNowMs();
     NSWindow *window = visibleWindows().firstObject;
     if (!window) return @{@"ok" : @NO, @"error" : @"no visible window"};
@@ -204,6 +219,16 @@ NSDictionary *SWPSnapshot(NSString *path, CGFloat scale) {
     bitmap.size = bounds.size;
     [view displayIfNeeded];
     [view cacheDisplayInRect:bounds toBitmapImageRep:bitmap];
+    if (!CGRectIsNull(mark)) {  // `mark` is from the top left, as in `ui`; the bitmap is from the bottom left
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+        NSRect rect = NSMakeRect(mark.origin.x, bounds.size.height - CGRectGetMaxY(mark), mark.size.width, mark.size.height);
+        NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, -3, -3) xRadius:8 yRadius:8];
+        frame.lineWidth = 3;
+        [SWPPointAccent() setStroke];
+        [frame stroke];
+        [NSGraphicsContext restoreGraphicsState];
+    }
     NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     if (!png) return @{@"ok" : @NO, @"error" : @"cannot render the window"};  // a window of no size
     NSArray *size = @[ @(bitmap.pixelsWide), @(bitmap.pixelsHigh) ];

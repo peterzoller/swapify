@@ -218,6 +218,33 @@ import Testing
         #expect { try simulatorApp(fake).tap("Nope") } throws: { ($0 as? TapRefused)?.description == "No visible element is labeled Nope." }
         _ = fake.lines()
     }
+
+    @Test func aPersonsRequestComesWithItsElementClassesAndScreenshot() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47])
+        let element = #"{"label":"Save","value":"","identifier":"save","traits":["button"],"frame":[20,35,57,25]}"#
+        let request = #"{"id":3,"text":"make it red","element":\#(element),"classes":["_TtC5Notes8SaveView"],"png":"\#(png.base64EncodedString())"}"#
+        let fake = try FakeAgent(token: "secret", replies: ["point-next": #"{"ok":true,"request":\#(request)}"#])
+        let next = try #require(try simulatorApp(fake).nextPointRequest())
+        #expect(next.id == 3 && next.text == "make it red" && next.classes == ["_TtC5Notes8SaveView"] && next.screenshot == png)
+        #expect(next.element?.label == "Save" && next.element?.identifier == "save" && next.element?.frame == [20, 35, 57, 25])
+        #expect(fake.lines() == ["auth secret", "point-next"])
+    }
+
+    @Test func noRequestIsNilAndAWholeScreenRequestHasNoElement() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["point-next": #"{"ok":true}"#])
+        #expect(try simulatorApp(fake).nextPointRequest() == nil)
+        _ = fake.lines()
+        let screen = try FakeAgent(token: "secret", replies: ["point-next": #"{"ok":true,"request":{"id":1,"text":"darker","element":null,"classes":[],"png":""}}"#])
+        #expect(try simulatorApp(screen).nextPointRequest() == PointRequest(id: 1, text: "darker", screenshot: Data()))
+        _ = screen.lines()
+    }
+
+    /// A status of several lines is one command: the agent's summary can have line feeds.
+    @Test func aStatusIsOneLine() throws {
+        let fake = try FakeAgent(token: "secret", replies: ["point-status": #"{"ok":false,"error":"no request in progress has that id"}"#])
+        #expect(try simulatorApp(fake).reportPoint(4, .done, "Done.\nThe title is red.") == false)
+        #expect(fake.lines() == ["auth secret", #"point-status 4 done Done.\nThe title is red."#])
+    }
 }
 
 /// A place for a launch in a test. Its app is a fake agent, which listens once the

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The wire protocol version this CLI speaks. See docs/protocol.md.
-public let agentProtocolVersion = 2
+public let agentProtocolVersion = 3
 
 public struct AgentPing: Decodable, Sendable {
     public var ok: Bool
@@ -48,6 +48,33 @@ public struct TapRefused: Error, CustomStringConvertible, Sendable {
     public let description: String
 }
 
+/// What a person asked for in the app (point and ask): the element they pointed at, and
+/// what should change. See `swapify listen`.
+public struct PointRequest: Sendable, Equatable {
+    public var id: Int
+    public var text: String
+    /// The element, as `elements()` describes it, or nil for the screen as a whole.
+    public var element: UIElement?
+    /// The app's classes around the element, innermost first: its views and view
+    /// controllers, and SwiftUI hosting views. Runtime names, which can be mangled.
+    public var classes: [String]
+    /// The screen as a PNG, with the element framed.
+    public var screenshot: Data?
+
+    public init(id: Int, text: String, element: UIElement? = nil, classes: [String] = [], screenshot: Data? = nil) {
+        self.id = id
+        self.text = text
+        self.element = element
+        self.classes = classes
+        self.screenshot = screenshot
+    }
+}
+
+/// How a request goes, for the app to show.
+public enum PointState: String, Sendable {
+    case working, done, failed
+}
+
 // The replies as they are on the wire. See docs/protocol.md.
 
 private struct LoadReply: Decodable {
@@ -90,6 +117,25 @@ private struct UIReply: Decodable {
 private struct TapReply: Decodable {
     var ok: Bool
     var element: UIElement?
+    var error: String?
+}
+
+private struct PointNextReply: Decodable {
+    var ok: Bool
+    var request: Request?
+    var error: String?
+
+    struct Request: Decodable {
+        var id: Int
+        var text: String
+        var element: UIElement?
+        var classes: [String]?
+        var png: String?
+    }
+}
+
+private struct OKReply: Decodable {
+    var ok: Bool
     var error: String?
 }
 
@@ -207,6 +253,23 @@ public struct Agent: Sendable {
         let reply = try send("tap \(label)", as: TapReply.self)
         guard reply.ok else { throw TapRefused(description: reply.error ?? "The element did not respond to activation.") }
         return reply.element
+    }
+
+    /// The request a person made in the app since the last call, or nil. Each call also
+    /// tells the app that a listener runs: it shows its point button while one does.
+    public func nextPointRequest() throws -> PointRequest? {
+        let reply = try send("point-next", as: PointNextReply.self)
+        guard reply.ok else { throw SwapifyError(reply.error ?? "The app did not take point-next.") }
+        guard let request = reply.request else { return nil }
+        return PointRequest(id: request.id, text: request.text, element: request.element, classes: request.classes ?? [],
+                            screenshot: request.png.flatMap { Data(base64Encoded: $0) })
+    }
+
+    /// Shows in the app how request `id` goes. False if the app has no such request in
+    /// progress, for example after a launch.
+    @discardableResult
+    public func reportPoint(_ id: Int, _ state: PointState, _ text: String) throws -> Bool {
+        try send("point-status \(id) \(state.rawValue) \(text)", as: OKReply.self).ok
     }
 
     // MARK: The wire

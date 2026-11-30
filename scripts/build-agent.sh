@@ -16,7 +16,7 @@ build() {
     find "$root/Agent" -name '*.m' -print0 | xargs -0 xcrun --sdk "$1" clang \
         -target "$2" -isysroot "$sdk" \
         -dynamiclib -fobjc-arc -fvisibility=hidden -O2 -Wall -Werror \
-        -framework "$4" -I "$root/Agent" \
+        -framework "$4" -framework CoreGraphics -framework QuartzCore -I "$root/Agent" \
         -install_name @rpath/SwapifyAgent.dylib \
         -o "$3"
     echo "$3"

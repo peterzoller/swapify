@@ -9,13 +9,15 @@
 #import <UIKit/UIKit.h>
 #endif
 
-// The view and the view controller of the app's toolkit.
+// The view, the view controller and the color of the app's toolkit.
 #if TARGET_OS_OSX
 typedef NSView SWPView;
 typedef NSViewController SWPViewController;
+typedef NSColor SWPColor;
 #else
 typedef UIView SWPView;
 typedef UIViewController SWPViewController;
+typedef UIColor SWPColor;
 #endif
 
 // The app runs on the Mac: in the iOS simulator, or as a macOS app. It can read the Mac's
@@ -23,7 +25,7 @@ typedef UIViewController SWPViewController;
 // the comments call "device".
 #define SWP_ON_MAC (TARGET_OS_SIMULATOR || TARGET_OS_OSX)
 
-#define SWP_PROTOCOL_VERSION 2
+#define SWP_PROTOCOL_VERSION 3
 #define SWP_LOG(...) fprintf(stderr, "[swapify] " __VA_ARGS__)
 
 double SWPNowMs(void);
@@ -111,8 +113,37 @@ NSDictionary *SWPRefreshViewControllers(void);
 BOOL SWPElementMatches(id element, NSString *label, NSString *query, BOOL exactly);
 
 // Inspect/UIKitInspector.m, and Inspect/AppKitInspector.m on macOS: accessibility tree, taps and snapshots.
-// Main thread only.
+// The app's windows only: the point overlay's are left out. Main thread only.
 BOOL SWPEnableAccessibility(void);
 NSDictionary *SWPDescribeUI(void);
 NSDictionary *SWPTap(NSString *label);
-NSDictionary *SWPSnapshot(NSString *path, CGFloat scale);
+// The PNG of the app, in its file at `path`, or in the reply without one. `mark` frames a
+// part of it, in the coordinates of `ui`, unless it is CGRectNull.
+NSDictionary *SWPSnapshot(NSString *path, CGFloat scale, CGRect mark);
+// The visible elements, the description of one as `ui` gives it, and the view at a point
+// of the screen.
+NSArray *SWPVisibleElements(void);
+NSDictionary *SWPDescribeElement(id element);
+SWPView *SWPViewAt(CGPoint screenPoint);
+
+// Point/Point.m: point and ask. A person points at an element of the app and says what
+// should change, and `swapify listen` on the Mac takes the request. Main thread only.
+SWPColor *SWPPointAccent(void);
+BOOL SWPPointListening(void);
+// "" with no request, then "sent", "working", and "done" or "failed".
+NSString *SWPPointState(void);
+NSString *SWPPointMessage(void);
+// `request` has the keys of a `point-next` request but `id`.
+void SWPPointSubmit(NSDictionary *request);
+void SWPPointCancel(void);
+void SWPPointDismiss(void);
+NSDictionary *SWPPointNext(void);
+NSDictionary *SWPPointStatus(NSInteger requestID, NSString *state, NSString *text);
+// The smallest of `elements` whose frame holds `screenPoint`, or nil.
+id SWPPointElementAt(NSArray *elements, CGPoint screenPoint);
+// The app's classes around `view`, innermost first.
+NSArray<NSString *> *SWPPointClasses(SWPView *view);
+
+// Point/UIKitPoint.m, and Point/AppKitPoint.m on macOS: the overlay that asks the person.
+void SWPPointUpdateUI(void);
+BOOL SWPIsPointWindow(id window);
