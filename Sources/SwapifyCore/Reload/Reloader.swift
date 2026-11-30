@@ -72,51 +72,45 @@ public struct Reloader: Sendable {
         return result
     }
 
-    /// Guards, links and loads compiled files. Also returns whether the patch has side fields.
+    /// Builds a library from compiled files (PatchBuilder) and loads it. Also returns
+    /// whether the patch has side fields.
     private func load(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL, report: ReloadReport,
                       generation: Int, snapshot: Bool, start: ContinuousClock.Instant) throws -> (ReloadReport, sideFields: Bool) {
         var report = report
-        if session.launch?.platform == .device {
-            return (try reloadOnDevice(units, session: session, agent: agent, directory: directory, report: report,
-                                       generation: generation, snapshot: snapshot, start: start), false)
+        // What the agent's layout guard refused, for the second library.
+        var refusal: PatchBuilder.Refusal?
+        while true {
+            switch try PatchBuilder(workspace: workspace).build(units, session: session, directory: directory, after: refusal) {
+            case .refused(let refused):
+                report.refuse(refused)
+                return (report, false)
+            case .failed(let errors, let after):
+                if let after { report.refuse(after) }
+                report.status = .failed
+                report.errors = errors
+                return (report, false)
+            case .built(let patch):
+                report.timings.compile += patch.compileMs
+                report.timings.link += patch.linkMs
+                report.status = .failed  // until the agent loads it
+                report.changedType = nil
+                report.changedKind = nil
+                report.reason = nil
+                report.errors = []
+                report.sideFields = patch.sideFields
+                var applied = try apply(patch.dylib, agent: agent, report: report, generation: generation, snapshot: snapshot,
+                                        start: start, sideTypes: patch.sideTypes ?? [])
+                if applied.status != .live { applied.sideFields = nil }  // another type changed too, such as a struct
+                // The agent's guard refused a class that the Mac's could not check: a file
+                // with no copy from the build. The builder gets one more try, with the refusal.
+                guard refusal == nil, patch.sideTypes == nil, applied.status == .needsRebuild, applied.changedKind == "class" else {
+                    return (applied, patch.sideTypes != nil)
+                }
+                refusal = PatchBuilder.Refusal(type: applied.changedType, kind: applied.changedKind, reason: applied.reason,
+                                               errors: applied.errors)
+                report = applied
+            }
         }
-
-        // The layout guard, before anything is linked or loaded: a patch that the app must
-        // not run never gets into it. A class's change goes to side storage if it can.
-        if let change = PatchCompiler.layoutChange(in: units) {
-            report.status = .needsRebuild
-            report.changedType = Self.demangle(change.type)
-            report.changedKind = Self.kind(change.type)
-            report.reason = change.reason
-            report.errors = ["layout changed"]
-            guard report.changedKind == "class" else { return (report, false) }
-            return (try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: report,
-                                             generation: generation, snapshot: snapshot, start: start), true)
-        }
-
-        // To objects: the IR gets metadata slots (MetadataSlots), and clang compiles it.
-        let objects = try Shell.parallelMap(units) { unit in
-            try MetadataSlots.rewrite(unit.ir).write(toFile: unit.stem + ".slots.ll", atomically: false, encoding: .utf8)
-            return try Shell.run(unit.source.command.compileIR(unit.stem + ".slots.ll", output: unit.stem + ".o"))
-        }
-        if let failure = objects.first(where: { !$0.succeeded }) {
-            report.errors = ["Compiling the patch failed:", failure.output]
-            return (report, false)
-        }
-        report.timings.compile = milliseconds(since: start)
-
-        let dylib = directory.appendingPathComponent("patch.dylib")
-        let link = try Shell.run(units[0].source.command.link(objects: units.map { $0.stem + ".o" }, output: dylib.path))
-        guard link.succeeded else {
-            report.errors = ["Linking the patch failed:", link.output]
-            return (report, false)
-        }
-        report.timings.link = milliseconds(since: start) - report.timings.compile
-        let applied = try apply(dylib, agent: agent, report: report, generation: generation, snapshot: snapshot, start: start)
-        // The agent's guard refused what this one could not check: a file with no copy from the build.
-        guard applied.status == .needsRebuild, applied.changedKind == "class" else { return (applied, false) }
-        return (try reloadWithSideFields(units, session: session, agent: agent, directory: directory, refused: applied,
-                                         generation: generation, snapshot: snapshot, start: start), true)
     }
 
     enum Compiled {
@@ -153,75 +147,6 @@ public struct Reloader: Sendable {
         return .compiled(units, links)
     }
 
-    /// A patch that changes the layout of a class, built with the new stored properties of
-    /// classes in side storage (SideFields). Returns `refused` unchanged, or with a more
-    /// precise reason, when the side route cannot keep objects valid either.
-    private func reloadWithSideFields(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL,
-                                      refused: ReloadReport, generation: Int, snapshot: Bool,
-                                      start: ContinuousClock.Instant) throws -> ReloadReport {
-        var report = refused
-        let sideStart = ContinuousClock.now
-        // The edit's SIL names the class and member of each vtable call.
-        let compiled = try Shell.parallelMap(units) { unit in
-            try Shell.run(unit.source.command.patchSIL(primary: unit.source.file, output: unit.stem + ".sil")).succeeded
-        }
-        guard compiled.allSatisfy({ $0 }) else { return refused }
-        let files = try units.map { unit in
-            SideFields.File(original: unit.original, ir: unit.ir, sil: try String(contentsOfFile: unit.stem + ".sil", encoding: .utf8))
-        }
-
-        switch SideFields.rewrite(files) {
-        case .refused(let type, let reason):
-            if !type.isEmpty {  // a class the side route could not take: its reason is the precise one
-                report.changedType = Self.demangle(type)
-                report.changedKind = Self.kind(type)
-                report.reason = reason
-            }
-            return report
-        case .rewritten(let texts, let types, let fields):
-            // The classes, then the class of each field: `$s…C.name`.
-            let names = Self.demangle(types + fields.map { $0[..<$0.lastIndex(of: ".")!] + "Mn" })
-            let classes = names.prefix(types.count).map { $0.split(separator: ".").last.map(String.init) ?? $0 }
-            if let name = SideFields.subclassElsewhere(of: classes, sources: Array(session.build.commands.keys),
-                                                       patched: Set(units.map(\.source.file))) {
-                report.changedType = name
-                report.reason = "a class in another file subclasses \(name)"
-                return report
-            }
-            let objects = try Shell.parallelMap(Array(zip(texts, units))) { text, unit in
-                try MetadataSlots.rewrite(text).write(toFile: unit.stem + ".side.ll", atomically: false, encoding: .utf8)
-                return try Shell.run(unit.source.command.compileIR(unit.stem + ".side.ll", output: unit.stem + ".side.o"))
-            }
-            if let failure = objects.first(where: { !$0.succeeded }) {
-                report.status = .failed
-                report.errors = ["Compiling the side-field patch failed:", failure.output]
-                return report
-            }
-            report.timings.compile += milliseconds(since: sideStart)
-            // Another path than a patch that was loaded and refused: dlopen knows that one.
-            let dylib = directory.appendingPathComponent("side.dylib")
-            let link = try Shell.run(units[0].source.command.link(objects: units.map { $0.stem + ".side.o" }, output: dylib.path))
-            guard link.succeeded else {
-                report.status = .failed
-                report.errors = ["Linking the side-field patch failed:", link.output]
-                return report
-            }
-            report.timings.link = milliseconds(since: start) - report.timings.compile
-            report.status = .failed  // until the agent loads it
-            report.changedType = nil
-            report.changedKind = nil
-            report.reason = nil
-            report.errors = []
-            report.sideFields = fields.isEmpty ? nil : zip(fields, names.dropFirst(types.count)).map { key, name in
-                name + key[key.lastIndex(of: ".")!...]
-            }
-            var applied = try apply(dylib, agent: agent, report: report, generation: generation, snapshot: snapshot,
-                                    start: start, sideTypes: types)
-            if applied.status != .live { applied.sideFields = nil }  // another type changed too, such as a struct
-            return applied
-        }
-    }
-
     /// The compiles of `files` for a patch: each with the command that compiles it and
     /// the new files of its module as inputs. `index` numbers the first one's file list.
     func patchSources(_ files: [String], session: Session, directory: URL, startingAt index: Int = 0) throws -> [PatchSource] {
@@ -249,35 +174,6 @@ public struct Reloader: Sendable {
         return errors.isEmpty ? outputs : errors
     }
 
-    /// A device patch: guarded, built and signed on the Mac (DevicePatches).
-    private func reloadOnDevice(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL,
-                                report: ReloadReport, generation: Int, snapshot: Bool,
-                                start: ContinuousClock.Instant) throws -> ReloadReport {
-        var report = report
-        switch try DevicePatches(workspace: workspace).build(units, session: session, directory: directory) {
-        case .compileError(let errors):
-            report.status = .compileError
-            report.errors = errors
-            return report
-        case .layoutChanged(let type, let reason):
-            report.status = .needsRebuild
-            report.changedType = Self.demangle(type)
-            report.changedKind = Self.kind(type)
-            report.reason = reason
-            report.errors = ["layout changed"]
-            return report
-        case .unchecked(let reason):
-            report.status = .needsRebuild
-            report.reason = reason
-            report.errors = [reason]
-            return report
-        case .built(let dylib, let compile, let link):
-            report.timings.compile += compile
-            report.timings.link = link
-            return try apply(dylib, agent: agent, report: report, generation: generation, snapshot: snapshot, start: start)
-        }
-    }
-
     /// Loads the patch at `dylib`, refreshes the screen, and reads it.
     /// With `sideTypes`, the agent's layout guard skips those classes: SideFields kept their objects valid.
     private func apply(_ dylib: URL, agent: Agent, report: ReloadReport, generation: Int, snapshot: Bool,
@@ -290,11 +186,7 @@ public struct Reloader: Sendable {
             report.errors = [error]
             return report
         case .needsRebuild(let type, let reason, let error):
-            report.status = .needsRebuild
-            report.changedType = type.map(Self.demangle)
-            report.changedKind = type.flatMap(Self.kind)
-            report.reason = reason
-            report.errors = [error]
+            report.refuse(PatchBuilder.Refusal(symbol: type, reason: reason, errors: [error]))
             return report
         case .loaded(let loaded, let ms):
             generation = loaded ?? generation
@@ -317,22 +209,15 @@ public struct Reloader: Sendable {
         report.timings.total = milliseconds(since: start)
         return report
     }
+}
 
-    /// The kind of a nominal type descriptor symbol, `$s…CMn`: "class", "struct" or "enum".
-    static func kind(_ symbol: String) -> String? {
-        symbol.hasSuffix("CMn") ? "class" : symbol.hasSuffix("VMn") ? "struct" : symbol.hasSuffix("OMn") ? "enum" : nil
-    }
-
-    static func demangle(_ symbol: String) -> String { demangle([symbol])[0] }
-
-    /// The names of `symbols`, with one run of the demangler for all of them: it prints
-    /// one line for each.
-    static func demangle(_ symbols: [String]) -> [String] {
-        guard !symbols.isEmpty else { return [] }
-        let output = (try? Shell.run(["xcrun", "swift-demangle", "--simplified", "--compact"] + symbols).output) ?? ""
-        let names = output.split(separator: "\n", omittingEmptySubsequences: false).map {
-            $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "nominal type descriptor for ", with: "")
-        }
-        return symbols.enumerated().map { index, symbol in index < names.count && !names[index].isEmpty ? names[index] : symbol }
+private extension ReloadReport {
+    /// The report of an edit that needs a rebuild.
+    mutating func refuse(_ refusal: PatchBuilder.Refusal) {
+        status = .needsRebuild
+        changedType = refusal.type
+        changedKind = refusal.kind
+        reason = refusal.reason
+        errors = refusal.errors
     }
 }
