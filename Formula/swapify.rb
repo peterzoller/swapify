@@ -1,8 +1,8 @@
 class Swapify < Formula
   desc "Hot reload for coding agents on iOS and macOS"
   homepage "https://github.com/tornikegomareli/swapify"
-  url "https://github.com/tornikegomareli/swapify/archive/refs/tags/v0.2.0.tar.gz"
-  sha256 "0cfe4241c7f415ce770457f013d0f78a443c3b45aa19681a2428422fcd595844"
+  url "https://github.com/tornikegomareli/swapify/archive/refs/tags/v0.3.0.tar.gz"
+  sha256 "b8f1f0cdc7ac3e3e4ea15466ed0c2097788a3d22ae654a80b660aeb239dbed66"
   license "MIT"
   head "https://github.com/tornikegomareli/swapify.git", branch: "main"
 
