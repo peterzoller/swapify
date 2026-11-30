@@ -64,6 +64,28 @@ The server is dual-era:
 - An `initialize` request selects the legacy semantics of 2025-11-25, 2025-06-18, 2025-03-26, or 2024-11-05. Results of legacy requests have neither field.
 - An unknown modern version gets error `-32022` with the supported list.
 
+## Point and ask
+
+`swapify listen` takes requests from the app: a person taps the app's hand button, taps an element and says what should change. For each request it runs an agent in the project's folder with a prompt like this one:
+
+```text
+A person using the app in the iOS Simulator pointed at a part of its screen and asked for a change:
+
+"make it say Love"
+
+What they pointed at: [button] "Like", at x 24, y 90, 52 × 24 points.
+The app's code around it: DetailView (SwiftUI).
+A screenshot of the screen, with that part framed in pink: /…/.swapify/screens/point-1764547200.png
+```
+
+followed by how the change reaches the app, and a request for a one-sentence answer, which the app shows. The default agent is Claude Code in print mode with `--permission-mode acceptEdits`; its hook reloads each edit. Another agent takes the prompt as the last argument of its command:
+
+```sh
+swapify listen --agent "codex exec -s workspace-write"
+```
+
+If the app's generation did not move while that agent ran, `swapify listen` reloads the Swift files that it changed.
+
 ## A loop that works
 
 1. Call `run` once, or `swapify run` in a terminal.

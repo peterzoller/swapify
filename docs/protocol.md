@@ -4,7 +4,7 @@ The CLI and the MCP server talk to `SwapifyAgent` inside the app over TCP on `12
 
 On a device the agent listens on every interface, and the CLI connects through the CoreDevice tunnel address, an encrypted link over the cable or the network.
 
-Each connection must start with `auth`; see below. After that, each request is one line of text and each reply is one line of JSON. Every reply has `ok`, and failed replies have `error`. The current protocol version is 2. `ping` returns it, and the CLI refuses an agent with a different version.
+Each connection must start with `auth`; see below. After that, each request is one line of text and each reply is one line of JSON. Every reply has `ok`, and failed replies have `error`. The current protocol version is 3. `ping` returns it, and the CLI refuses an agent with a different version.
 
 A request is one line whatever its text: the CLI writes a backslash as `\\`, a line feed as `\n` and a carriage return as `\r`, and the agent reverses it. So a label of two lines is one `tap` command, not a `tap` and a second command.
 
@@ -25,13 +25,13 @@ The simulator and macOS agents need the token as much as the device agent does. 
 
 ```text
 ping
-{"ok":true,"protocol":2,"generation":3,"bundleID":"dev.hotreload.showcase","swiftUIRefresh":true}
+{"ok":true,"protocol":3,"generation":3,"bundleID":"dev.hotreload.showcase","swiftUIRefresh":true}
 ```
 
 `generation` counts applied patches since launch. `swiftUIRefresh` is false if the app uses SwiftUI and this iOS version lacks the SwiftUI symbols that `refresh` uses. An app without SwiftUI reports true. `device` is true on a device, and `traced` says whether a debugger is attached (`P_TRACED`):
 
 ```text
-{"ok":true,"protocol":2,"generation":0,"bundleID":"dev.swapify.habits","swiftUIRefresh":true,"device":true,"traced":false}
+{"ok":true,"protocol":3,"generation":0,"bundleID":"dev.swapify.habits","swiftUIRefresh":true,"device":true,"traced":false}
 ```
 
 ## put (device only)
@@ -140,3 +140,25 @@ tap Write the agent
 ```
 
 Activates the element whose label or identifier equals the argument, or else the first whose label contains it. A table or collection view cell is selected through its view, as a tap selects it. A control that does not activate for accessibility, such as a navigation bar's back button, gets its tap action. On macOS, `ui` and `tap` cover every visible window of the app, front to back. A button or link is pressed with `accessibilityPerformPress`, also one in a table row. Another view in a table row selects the row, and other elements are pressed. Frames are in points from the top-left corner of the app's front window, title bar included.
+
+## point-next
+
+```text
+point-next
+{"ok":true}
+point-next
+{"ok":true,"request":{"id":1,"text":"make it say Love","element":{"label":"Like","value":"","identifier":"","traits":["button"],"frame":[24,90,52,24]},"classes":["_TtC4Desk18ListViewController"],"png":"iVBORw0…"}}
+```
+
+`swapify listen` sends this twice a second. The app shows its point button while a listener asks, and for 5 s after. Until the first `point-next`, the app shows nothing of it. A reply has a request once a person has picked an element in the app and sent what should change, and only once. `element` is as `ui` describes it, or null when the person picked no element, which is the screen as a whole. `classes` are the runtime names of the app's classes around the element, innermost first: its views and view controllers, and SwiftUI hosting views, whose names have the type of the view they host. `png` is the screen as in `snapshot` with no path, with the element framed.
+
+## point-status
+
+```text
+point-status 1 working Editing DetailView.swift
+{"ok":true}
+point-status 1 done The Like button says Love now.
+{"ok":true}
+```
+
+`point-status <id> <state> <text>` shows in the app how request `id` goes. The state is `working`, `done` or `failed`. After `done` or `failed`, the request is over. A request id that is not in progress, for example after a launch, gets `ok` false. A listener sends a `working` status at least every 2 s while the agent works: when none comes for 5 s, the app takes the request as failed.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+### Added
+
+- Point and ask. `swapify listen` puts a hand button in the running app, in the simulator, on an iPhone or on the Mac. Tap it, tap the part of the screen that should change, and say or type how. Claude Code, or another agent with `--agent`, gets the request with the element, the code around it and a screenshot, edits the code, and each edit reloads into the app while you watch. The app shows each step and the result.
+
+### Changed
+
+- The agent protocol is version 3, for `point-next` and `point-status`. An app launched by an earlier swapify needs `swapify run` again.
+
 ## 0.3.0 (2026-11-30)
 
 ### Security

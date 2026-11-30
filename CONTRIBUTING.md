@@ -10,8 +10,9 @@
 | `Sources/SwapifyCore/Patch` | From edited files to a library: the compile to IR, the layout guard, and the IR rewriters |
 | `Sources/SwapifyCore/Reload` | A reload from start to report: which files a patch compiles, the report, and the file watcher |
 | `Sources/SwapifyCore/App` | The running app: the launch in a simulator, on an iPhone or on the Mac, and the client of the agent |
+| `Sources/SwapifyCore/Point` | `swapify listen`: requests from the app, given to a coding agent |
 | `Sources/SwapifyCore/MCP`, `Support` | The MCP server, and running programs |
-| `Agent` | The in-app agent, Objective-C, built by `scripts/build-agent.sh`: the server, and `Patch/`, `Refresh/` and `Inspect/` |
+| `Agent` | The in-app agent, Objective-C, built by `scripts/build-agent.sh`: the server, and `Patch/`, `Refresh/`, `Inspect/` and `Point/` |
 | `Tests/SwapifyCoreTests` | Unit tests (Swift Testing), in the folders of the sources they test |
 | `Examples/Showcase`, `Notes`, `Desk`, `Ticker` | A SwiftUI app with a local package, a UIKit app, a macOS app, and a macOS app with no window and an embedded framework, used by the end-to-end tests |
 | `scripts` | The agent's build, the end-to-end tests, and the release |

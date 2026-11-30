@@ -69,6 +69,19 @@ swapify: TodayView.swift live in 698 ms
 
 A save that does not change the text does nothing. Ctrl-C stops the watch.
 
+## Point and ask
+
+Run `swapify listen` in a second terminal after `swapify run`, and the app shows a hand button. Tap it, then tap the part of the screen that should change, and say or type how. The keyboard's dictation works in the field. On a Mac, a click picks the part.
+
+swapify gives the request to Claude Code on the Mac, with the element you picked, the code around it, and a screenshot. Claude edits the code, and each edit reloads into the app while you watch it. The app shows each step, such as `Editing TodayView.swift`, and then the result.
+
+```sh
+swapify listen                                          # Claude Code
+swapify listen --agent "codex exec -s workspace-write"  # another agent: the prompt is its last argument
+```
+
+The button shows only while `swapify listen` runs. Claude Code runs in print mode with `--permission-mode acceptEdits`, so it edits the project's files without asking you. An agent that has no swapify hook or MCP server gets its changed files reloaded when it is done.
+
 ## Simulator, iPhone or Mac
 
 |  | Simulator | iPhone | Mac |

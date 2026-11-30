@@ -252,7 +252,15 @@ A reload of Examples/Notes, a UIKit app built in code, rebuilds the list in 2 to
 
 scripts/e2e-mac.py checks Examples/Desk, an AppKit list and a SwiftUI detail in a split view: a `viewDidLoad` edit, a table data source edit, a custom view, a SwiftUI edit with `@State` kept, a new stored property of the `@Observable` store, a new action, and a compile error.
 
-## 15. Code map
+## 15. Point and ask
+
+`swapify listen` turns the running app into the place where a change starts. The agent in the app shows a button only while a listener asks for requests with `point-next` (docs/protocol.md), so an app with no listener has nothing of it. The button is in a window of its own above the app's (UIKit), or in a panel attached to the app's main window (AppKit), which takes no touch or click outside its controls. The inspector, the snapshot and `ui` leave these windows out, so a coding agent never sees them.
+
+A tap on the button starts pointing. The agent reads the app's visible accessibility elements, the same ones `ui` lists, and frames the smallest one under the finger or the mouse, or the whole screen where there is none. When the person picks one, the agent takes the screenshot with the element framed, before the keyboard covers the screen, and names the app's classes around it: each view and view controller of the app, and SwiftUI hosting views, whose class names have the type of the view they host. A class is the app's when its image is not in a system folder. A text field asks what should change. The request waits in the app until the listener takes it.
+
+The listener runs the coding agent in the project's folder with a prompt: the person's words, the element, the demangled class names, the screenshot's path, and how the change reaches the app. Claude Code runs in print mode and writes each step as a line of JSON; the listener turns its tool uses into steps such as `Editing DetailView.swift`, and sends each to the app with `point-status`, at least every 2 s. The agent's edits reach the app as any edits do: the Claude Code hook reloads each one, so the app changes while the person watches. When the agent is done, the listener reloads the Swift files that it changed if the app's generation did not move, which is the case for an agent with no hook or MCP server. Then the app shows the agent's one-sentence answer.
+
+## 16. Code map
 
 The CLI (`Sources/swapify`) and the MCP server parse input and write output. The work is in `SwapifyCore`, in a few modules with small interfaces:
 
@@ -267,6 +275,7 @@ The CLI (`Sources/swapify`) and the MCP server parse input and write output. The
 | `Reloader` | Reload/Reloader.swift | A reload from start to report: the changed set, the compile, the library, the load. |
 | `ChangedSet` | Reload/ChangedSet.swift | The files of one patch: which files it compiles, in which rounds, and what the session and the file links keep after it (section 11). |
 | `PatchCompiler` | Patch/PatchCompiler.swift | Each file to LLVM IR, with the IR of the file as it was built. |
+| `Listener` | Point/Listener.swift | `swapify listen`: takes the requests that a person makes in the app, runs a coding agent with each, and tells the app how it goes (section 15). |
 | `PatchBuilder` | Patch/PatchBuilder.swift | Compiled files in, a library or a refusal out. `JumpPatch` is the route of the simulator and macOS (sections 4, 5 and 12), `DevicePatches` the route of a device (section 10). |
 
-In the agent, `Refresh/TouchedViewControllers.m` decides which view controllers a patch touches for UIKit and AppKit alike, and `Refresh/UIKitRefresh.m` and `Refresh/AppKitRefresh.m` build their views again, each in its toolkit's way.
+In the agent, `Point/` is the request and the overlay of point and ask, and `Refresh/TouchedViewControllers.m` decides which view controllers a patch touches for UIKit and AppKit alike, and `Refresh/UIKitRefresh.m` and `Refresh/AppKitRefresh.m` build their views again, each in its toolkit's way.
