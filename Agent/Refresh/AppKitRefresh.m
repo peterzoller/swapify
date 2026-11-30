@@ -1,11 +1,9 @@
 #import "Agent.h"
 #if TARGET_OS_OSX
-#import <objc/message.h>
-#import <objc/runtime.h>
 
 // AppKit counterpart of UIKitRefresh.m. An AppKit screen is what its view controller's
 // loadView and viewDidLoad built, with the code of that moment. So after a reload, every
-// view controller that the patch touches builds its view again:
+// view controller that the patch touches (TouchedViewControllers.m) builds its view again:
 //
 //   - In a window: the view is unloaded and loaded again through the view controller's
 //     own loadView (a nib or storyboard too) and viewDidLoad. The new view takes the old
@@ -16,65 +14,33 @@
 //   - Loaded but in no window, such as another tab: the view is unloaded, and AppKit
 //     loads it with the new code when it shows it again.
 //
-// A view controller is touched when its class or a superclass is in the patch, or when
-// a view in its tree is. The view controller object stays, so its properties and the
-// app's data are kept. Split, tab and page view controllers are not rebuilt, because they
-// own their children's views, and neither is a hosting controller: SwiftUI redraws it, and
-// a new hosting view would start with new @State. A class that implements
-// `@objc func injected()` gets that call instead: a view controller that has it is not
-// rebuilt, and a view that has it does not have its view controller rebuilt.
-// Views of patched classes lay out and draw again, and table, outline and
-// collection views whose data source or delegate is patched reload their data.
+// The view controller object stays, so its properties and the app's data are kept.
+// Views of patched classes lay out and draw again, and table, outline and collection
+// views whose data source or delegate is patched reload their data.
 
-static NSSet<NSString *> *patched;  // class_getName of each class the last patch touched
-
-void SWPSetPatchedClasses(NSSet<NSString *> *names) { patched = names; }
-
-static BOOL touched(Class c) {
-    for (; c; c = class_getSuperclass(c))
-        if ([patched containsObject:@(class_getName(c))]) return YES;
-    return NO;
-}
-
-static BOOL isContainer(NSViewController *vc) {
+// Split, tab and page view controllers own their children's views.
+BOOL SWPIsContainer(NSViewController *vc) {
     return [vc isKindOfClass:NSSplitViewController.class] || [vc isKindOfClass:NSTabViewController.class] ||
            [vc isKindOfClass:NSPageController.class];
 }
 
-// NSHostingController<Content>, or a subclass of one: "_TtGC7SwiftUI19NSHostingController…".
-static BOOL hostsSwiftUI(NSViewController *vc) {
-    static const char name[] = "_TtGC7SwiftUI19NSHostingController";
-    for (Class c = object_getClass(vc); c; c = class_getSuperclass(c))
-        if (strncmp(class_getName(c), name, sizeof name - 1) == 0) return YES;
-    return NO;
+NSArray<NSViewController *> *SWPPresentedViewControllers(NSViewController *vc) {
+    return vc.presentedViewControllers ?: @[];
 }
 
-// A view controller whose view is not built again.
-static BOOL keepsView(NSViewController *vc) { return isContainer(vc) || hostsSwiftUI(vc); }
-
-static BOOL callInjected(id object) {
-    SEL injected = NSSelectorFromString(@"injected");
-    if (![object respondsToSelector:injected]) return NO;
-    ((void (*)(id, SEL))objc_msgSend)(object, injected);
-    return YES;
+// The root of a window's views is its content view.
+NSArray<NSView *> *SWPWindowRoots(void) {
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSWindow *window in NSApp.windows)
+        if (window.contentView) [result addObject:window.contentView];
+    return result;
 }
 
-static void collectControllers(NSViewController *vc, NSMutableOrderedSet *controllers) {
-    if (!vc || [controllers containsObject:vc]) return;
-    [controllers addObject:vc];
-    for (NSViewController *child in vc.childViewControllers) collectControllers(child, controllers);
-    for (NSViewController *presented in vc.presentedViewControllers) collectControllers(presented, controllers);
-}
-
-static NSViewController *owner(NSView *view) {
-    for (NSResponder *r = view.nextResponder; r; r = r.nextResponder)
-        if ([r isKindOfClass:NSViewController.class]) return (NSViewController *)r;
-    return nil;
-}
-
-static void walkViews(NSView *view, void (^visit)(NSView *)) {
-    visit(view);
-    for (NSView *subview in view.subviews) walkViews(subview, visit);
+NSArray<NSViewController *> *SWPRootViewControllers(void) {
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSWindow *window in NSApp.windows)
+        if (window.contentViewController) [result addObject:window.contentViewController];
+    return result;
 }
 
 // A constraint the app made that pins the view. AppKit makes its own for autoresizing
@@ -175,64 +141,36 @@ static BOOL rebuild(NSViewController *vc) {
 
 NSDictionary *SWPRefreshViewControllers(void) {
     double start = SWPNowMs();
-    __block int rebuilt = 0, unloaded = 0, injected = 0, redrawn = 0, reloaded = 0;
-    if (patched.count == 0) return @{@"ok" : @YES, @"rebuilt" : @0, @"ms" : @(SWPNowMs() - start)};
+    __block int rebuilt = 0, unloaded = 0, redrawn = 0, reloaded = 0;
+    if (!SWPPatchHasClasses()) return @{@"ok" : @YES, @"rebuilt" : @0, @"ms" : @(SWPNowMs() - start)};
 
-    NSMutableOrderedSet<NSViewController *> *controllers = [NSMutableOrderedSet orderedSet];
-    for (NSWindow *window in NSApp.windows) collectControllers(window.contentViewController, controllers);
-
-    // Touched view controllers: by class, or by a patched view in a window, owned by them.
-    NSMutableOrderedSet<NSViewController *> *targets = [NSMutableOrderedSet orderedSet];
-    for (NSViewController *vc in controllers)
-        if (touched(object_getClass(vc))) [targets addObject:vc];
-    for (NSWindow *window in NSApp.windows)
-        if (window.contentView)
-            walkViews(window.contentView, ^(NSView *view) {
-                if (!touched(object_getClass(view))) return;
-                if (callInjected(view)) {  // the view updated itself, so its screen stays as it is
-                    injected++;
-                    return;
-                }
-                NSViewController *vc = owner(view);
-                if (vc) [targets addObject:vc];
-            });
-
-    for (NSViewController *vc in targets) {
-        if (keepsView(vc)) continue;
-        BOOL inside = NO;  // a touched parent builds its children again
-        for (NSViewController *p = vc.parentViewController; p && !inside; p = p.parentViewController)
-            inside = [targets containsObject:p] && !keepsView(p);
-        if (inside) continue;
-        if (callInjected(vc)) {
-            injected++;
-        } else if (vc.viewLoaded && vc.view.window) {
+    int injected = SWPVisitTouchedViewControllers(^(NSViewController *vc) {
+        if (vc.viewLoaded && vc.view.window) {
             if (rebuild(vc)) rebuilt++;
         } else if (vc.viewLoaded && !vc.view.superview) {
             releaseChildren(vc);
             [vc setValue:nil forKey:@"view"];  // AppKit loads it with the new code when it shows it again
             unloaded++;
         }
-    }
+    });
 
     // Views of patched classes lay out and draw again, and patched data sources reload.
-    for (NSWindow *window in NSApp.windows)
-        if (window.contentView)
-            walkViews(window.contentView, ^(NSView *view) {
-                if (touched(object_getClass(view))) {
-                    view.needsLayout = YES;
-                    view.needsDisplay = YES;
-                    redrawn++;
-                }
-                id source = nil, delegate = nil;
-                if ([view isKindOfClass:NSTableView.class])
-                    source = ((NSTableView *)view).dataSource, delegate = ((NSTableView *)view).delegate;
-                if ([view isKindOfClass:NSCollectionView.class])
-                    source = ((NSCollectionView *)view).dataSource, delegate = ((NSCollectionView *)view).delegate;
-                if ((source && touched(object_getClass(source))) || (delegate && touched(object_getClass(delegate)))) {
-                    [(id)view reloadData];
-                    reloaded++;
-                }
-            });
+    SWPWalkWindows(^(NSView *view) {
+        if (SWPPatchTouches(view)) {
+            view.needsLayout = YES;
+            view.needsDisplay = YES;
+            redrawn++;
+        }
+        id source = nil, delegate = nil;
+        if ([view isKindOfClass:NSTableView.class])
+            source = ((NSTableView *)view).dataSource, delegate = ((NSTableView *)view).delegate;
+        if ([view isKindOfClass:NSCollectionView.class])
+            source = ((NSCollectionView *)view).dataSource, delegate = ((NSCollectionView *)view).delegate;
+        if (SWPPatchTouches(source) || SWPPatchTouches(delegate)) {
+            [(id)view reloadData];
+            reloaded++;
+        }
+    });
     return @{@"ok" : @YES, @"rebuilt" : @(rebuilt), @"unloaded" : @(unloaded), @"injected" : @(injected),
              @"redrawn" : @(redrawn), @"reloadedData" : @(reloaded), @"ms" : @(SWPNowMs() - start)};
 }

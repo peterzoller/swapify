@@ -160,18 +160,14 @@ NSDictionary *SWPTap(NSString *query) {
     NSArray<NSWindow *> *windows = visibleWindows();
     id target = nil;
     NSWindow *window = nil;
-    for (int exact = 1; exact >= 0 && !target; exact--)
+    for (int exactly = 1; exactly >= 0 && !target; exactly--)
         for (NSWindow *candidate in windows) {
-            for (id element in visibleElements(candidate)) {
-                NSString *identifier = [element respondsToSelector:@selector(accessibilityIdentifier)]
-                    ? [element accessibilityIdentifier] : nil;
-                if (exact ? [label(element) isEqualToString:query] || [identifier isEqualToString:query]
-                          : [label(element) containsString:query]) {
+            for (id element in visibleElements(candidate))
+                if (SWPElementMatches(element, label(element), query, exactly)) {
                     target = element;
                     window = candidate;
                     break;
                 }
-            }
             if (target) break;
         }
     if (!target) return @{@"ok" : @NO, @"error" : @"no visible element with that label or identifier"};

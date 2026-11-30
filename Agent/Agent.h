@@ -9,6 +9,15 @@
 #import <UIKit/UIKit.h>
 #endif
 
+// The view and the view controller of the app's toolkit.
+#if TARGET_OS_OSX
+typedef NSView SWPView;
+typedef NSViewController SWPViewController;
+#else
+typedef UIView SWPView;
+typedef UIViewController SWPViewController;
+#endif
+
 // The app runs on the Mac: in the iOS simulator, or as a macOS app. It can read the Mac's
 // files, listen on 127.0.0.1, and write code pages. Otherwise it runs on an iPhone, which
 // the comments call "device".
@@ -78,10 +87,28 @@ NSDictionary *SWPSwiftUIRefresh(void);
 BOOL SWPSwiftUIEnableAccessibility(void);
 #endif
 
-// Refresh/UIKitRefresh.m, and Refresh/AppKitRefresh.m on macOS: builds again the views of view
-// controllers that the last patch touched. Main thread only.
+// Refresh/TouchedViewControllers.m: which view controllers and views the last patch
+// touches, in either toolkit. Main thread only.
 void SWPSetPatchedClasses(NSSet<NSString *> *names);
+BOOL SWPPatchHasClasses(void);
+BOOL SWPPatchTouches(id object);
+// Calls `rebuild` for each view controller whose view must be built again, in order.
+// Returns how many objects updated themselves with `injected()` instead.
+int SWPVisitTouchedViewControllers(void (^rebuild)(SWPViewController *vc));
+// Calls `visit` for each view in the app's windows.
+void SWPWalkWindows(void (^visit)(SWPView *view));
+
+// Refresh/UIKitRefresh.m, and Refresh/AppKitRefresh.m on macOS: what a window and a
+// container are in the toolkit, and the views of touched view controllers built again.
+// Main thread only.
+NSArray<SWPView *> *SWPWindowRoots(void);
+NSArray<SWPViewController *> *SWPRootViewControllers(void);
+NSArray<SWPViewController *> *SWPPresentedViewControllers(SWPViewController *vc);
+BOOL SWPIsContainer(SWPViewController *vc);
 NSDictionary *SWPRefreshViewControllers(void);
+
+// Inspect/Inspector.m: whether a name in a `tap` means an element, in either toolkit.
+BOOL SWPElementMatches(id element, NSString *label, NSString *query, BOOL exactly);
 
 // Inspect/UIKitInspector.m, and Inspect/AppKitInspector.m on macOS: accessibility tree, taps and snapshots.
 // Main thread only.

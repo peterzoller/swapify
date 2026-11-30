@@ -11,11 +11,9 @@
 // from the iOS 27.2 simulator runtime and macOS 27.2.
 
 #if TARGET_OS_OSX
-typedef NSView SWPView;
 static const char hostingView[] = "_TtGC7SwiftUI13NSHostingView";  // NSHostingView<Content>
 static const char *const viewGraphGetter = "$s7SwiftUI13NSHostingViewC9viewGraphAA0dF0Cvg";
 #else
-typedef UIView SWPView;
 static const char hostingView[] = "_TtGC7SwiftUI14_UIHostingView";  // _UIHostingView<Content>
 static const char *const viewGraphGetter = "$s7SwiftUI14_UIHostingViewC9viewGraphAA0dF0Cvg";
 #endif

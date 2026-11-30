@@ -176,17 +176,9 @@ static BOOL sendTap(id element) {
 NSDictionary *SWPTap(NSString *query) {
     NSArray *elements = visibleElements();
     id target = nil;
-    for (id element in elements) {
-        NSString *identifier = [element respondsToSelector:@selector(accessibilityIdentifier)]
-            ? [element accessibilityIdentifier] : nil;
-        if ([[element accessibilityLabel] isEqualToString:query] || [identifier isEqualToString:query]) {
-            target = element;
-            break;
-        }
-    }
-    if (!target)
+    for (int exactly = 1; exactly >= 0 && !target; exactly--)
         for (id element in elements)
-            if ([[element accessibilityLabel] containsString:query]) {
+            if (SWPElementMatches(element, [element accessibilityLabel], query, exactly)) {
                 target = element;
                 break;
             }
