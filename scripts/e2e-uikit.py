@@ -58,6 +58,11 @@ try:
     subprocess.run(["swift", "build"], cwd=root, check=True, capture_output=True)
     if not os.path.exists(os.path.join(example, "Notes.xcodeproj")):
         subprocess.run(["xcodegen", "generate"], cwd=example, check=True, capture_output=True)
+    # The pushed screen's class as a nested class with an Objective-C name of its own: the
+    # agent must find it by its Swift name, because its runtime name follows no pattern.
+    edit(detail, "final class DetailViewController: UIViewController {",
+         "enum Screens {\n@objc(NotesDetailScreen) final class DetailViewController: UIViewController {")
+    open(detail, "a").write("}\ntypealias DetailViewController = Screens.DetailViewController\n")
     run = cli("run", *sys.argv[1:])
     check("build, launch and warm-up", run.get("launch", {}).get("warmup", {}).get("status") == "live", run)
 

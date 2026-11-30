@@ -17,6 +17,25 @@ static int compareAddresses(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+static int compareSymbolAddresses(const void *a, const void *b) {
+    uintptr_t x = ((const SWPSymbol *)a)->address, y = ((const SWPSymbol *)b)->address;
+    return x < y ? -1 : x > y;
+}
+
+SWPSymbol *SWPImageThunkAt(const SWPImage *image, uintptr_t address) {
+    SWPSymbol key = {NULL, address};
+    return image->thunksByAddress
+        ? bsearch(&key, image->thunksByAddress, image->objcThunks.count, sizeof(SWPSymbol), compareSymbolAddresses) : NULL;
+}
+
+void SWPImageFree(SWPImage *image) {
+    SWPSymbolTable *tables[] = {&image->roots, &image->accessors, &image->descriptors, &image->fieldOffsets,
+                                &image->witnessTables, &image->metadata, &image->metadataSlots, &image->objcThunks};
+    for (size_t t = 0; t < sizeof tables / sizeof *tables; t++) SWPSymbolTableFree(tables[t]);
+    free(image->thunksByAddress);
+    image->thunksByAddress = NULL;
+}
+
 SWPSymbol *SWPSymbolTableLookup(const SWPSymbolTable *table, const char *name) {
     SWPSymbol key = {name, 0};
     return bsearch(&key, table->symbols, table->count, sizeof(SWPSymbol), compareNames);
@@ -31,13 +50,20 @@ static void append(SWPSymbolTable *table, const char *name, uintptr_t address) {
     table->symbols[table->count++] = (SWPSymbol){name, address};
 }
 
-static void sort(SWPSymbolTable *table) {
+// Sorts the table, and gives back the memory it does not use: each table is allocated
+// for every symbol of the image, and holds a small share of them.
+static void finish(SWPSymbolTable *table) {
     qsort(table->symbols, table->count, sizeof(SWPSymbol), compareNames);
+    SWPSymbol *fitted = realloc(table->symbols, sizeof(SWPSymbol) * MAX(table->count, 1));
+    if (fitted) table->symbols = fitted;
 }
 
 SWPImage SWPImageRead(uint32_t index, uintptr_t **addresses, size_t *addressCount) {
     SWPImage image = {0};
     const struct mach_header_64 *header = (const void *)_dyld_get_image_header(index);
+    image.header = header;
+    if (addresses) *addresses = NULL;
+    if (addressCount) *addressCount = 0;
     intptr_t slide = _dyld_get_image_vmaddr_slide(index);
     const struct symtab_command *symtab = NULL;
     const struct segment_command_64 *linkedit = NULL;
@@ -59,7 +85,6 @@ SWPImage SWPImageRead(uint32_t index, uintptr_t **addresses, size_t *addressCoun
                                 &image.witnessTables, &image.metadata, &image.metadataSlots, &image.objcThunks};
     for (size_t t = 0; t < sizeof tables / sizeof *tables; t++) tables[t]->symbols = malloc(capacity);
     if (addresses) *addresses = malloc(sizeof(uintptr_t) * (symtab->nsyms + 1));
-    if (addressCount) *addressCount = 0;
 
     for (uint32_t i = 0; i < symtab->nsyms; i++) {
         const struct nlist_64 *symbol = &symbols[i];
@@ -80,7 +105,12 @@ SWPImage SWPImageRead(uint32_t index, uintptr_t **addresses, size_t *addressCoun
             append(&image.metadata, name, address);
         else if (hasSuffix(name, "To")) append(&image.objcThunks, name, address);
     }
-    for (size_t t = 0; t < sizeof tables / sizeof *tables; t++) sort(tables[t]);
+    for (size_t t = 0; t < sizeof tables / sizeof *tables; t++) finish(tables[t]);
+    if (image.objcThunks.count) {
+        size_t size = sizeof(SWPSymbol) * image.objcThunks.count;
+        image.thunksByAddress = memcpy(malloc(size), image.objcThunks.symbols, size);
+        qsort(image.thunksByAddress, image.objcThunks.count, sizeof(SWPSymbol), compareSymbolAddresses);
+    }
     if (addresses) qsort(*addresses, *addressCount, sizeof(uintptr_t), compareAddresses);
     return image;
 }

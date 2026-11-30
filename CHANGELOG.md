@@ -9,6 +9,11 @@
 ### Fixed
 
 - In the simulator and on macOS, reloaded code got its own copy of a static or global with a constant initial value, such as `static var count = 0`: it read 0 again, and what it wrote was lost to the rest of the app. The accessor of such a variable is 12 bytes, and the agent left every accessor under 16 bytes alone, without a word (#24). It now redirects them too, and rejects a patch that it cannot bind to the app.
+- `@objc` methods did not reload, and the screen did not refresh, for a view controller or view that is nested in another type, has an Objective-C name of its own (`@objc(Name)`), or has a name that repeats a word of the module's name. The agent built each class's Objective-C name from the first two parts of its Swift name (#24). It now asks the Swift runtime for the class.
+- On macOS, edits to a framework embedded in the app did nothing: the agent read the images in `Contents/MacOS` only (#20). A framework that an app loads after launch is now read too.
+- After about 500 reloads the agent refused more with "too many patches" (#20).
+- A patch now takes effect on the app's main thread, between two of its events, with a memory barrier before old code can reach it. Before, the agent's own thread wrote it while the main thread ran (#18).
+- A rejected patch leaked its symbol tables, and every image's tables held memory for all of its symbols (#19, #28).
 - A constant page that the agent wrote to stayed writable, and a failed write to one crashed the app (#18).
 - A label of two lines, as SwiftUI gives a `Text` with a line break, was sent as two commands: `tap` matched a different element, and the second line ran as a command of its own (#17).
 - A command longer than 1,088 bytes was cut in two (#17).

@@ -39,14 +39,19 @@ typedef struct {
     SWPSymbolTable metadata;       // $s...VN, $s...CN, $s...ON  type metadata
     SWPSymbolTable metadataSlots;  // swapify.meta.$s...N  a patch's references to static metadata
     SWPSymbolTable objcThunks;     // $s...To  Objective-C entry points of @objc members
+    SWPSymbol *thunksByAddress;    // objcThunks again, sorted by address
+    const void *header;            // the image's Mach-O header
 } SWPImage;
 
 // Reads the image's symbols, local symbols included. If `addresses` is set, it
 // also returns every defined symbol address, sorted, so callers can measure
 // symbol sizes.
 SWPImage SWPImageRead(uint32_t index, uintptr_t **addresses, size_t *count);
+void SWPImageFree(SWPImage *image);
 SWPSymbol *SWPSymbolTableLookup(const SWPSymbolTable *table, const char *name);
 void SWPSymbolTableFree(SWPSymbolTable *table);
+// The @objc thunk of `image` at `address`, or NULL.
+SWPSymbol *SWPImageThunkAt(const SWPImage *image, uintptr_t address);
 int SWPImageIndex(const char *path, uint32_t first);
 
 // Memory.m: writes into loaded images. Both return NO if nothing could be written.
