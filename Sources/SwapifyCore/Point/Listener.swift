@@ -66,12 +66,7 @@ public struct Listener: Sendable {
     func handle(_ request: PointRequest, report: (Event) -> Void) -> Bool {
         let start = ContinuousClock.now
         let agent = Agent(workspace: workspace)
-        var screenshot: String?
-        if let png = request.screenshot {
-            let file = workspace.screens.appendingPathComponent("point-\(Int(Date().timeIntervalSince1970)).png")
-            try? FileManager.default.createDirectory(at: workspace.screens, withIntermediateDirectories: true)
-            if (try? png.write(to: file)) != nil { screenshot = file.path }
-        }
+        let screenshot = Self.save(request.screenshot, in: workspace)
         report(.request(request, screenshot: screenshot))
         let session = workspace.loadSession()
         let prompt = Self.prompt(request, code: Self.codeNames(PatchBuilder.demangle(request.classes, simplified: false)),
@@ -172,12 +167,25 @@ public struct Listener: Sendable {
         return run
     }
 
+    /// Writes a request's screenshot into the project's folder for screenshots. Its path, or nil.
+    static func save(_ png: Data?, in workspace: Workspace) -> String? {
+        guard let png else { return nil }
+        let file = workspace.screens.appendingPathComponent("point-\(Int(Date().timeIntervalSince1970)).png")
+        try? FileManager.default.createDirectory(at: workspace.screens, withIntermediateDirectories: true)
+        return (try? png.write(to: file)) != nil ? file.path : nil
+    }
+
     // MARK: The prompt
+
+    /// How an agent that runs for one request gives its answer.
+    static let reply = "When you are done, answer with one sentence of 12 words at most that says what changed: the app shows it."
 
     /// What the agent is asked: the person's words, what they pointed at, the code around
     /// it, the screenshot, and how the change reaches the app. The person's words come
-    /// first, so that a view of the prompt's first line shows them.
-    static func prompt(_ request: PointRequest, code: [String], screenshot: String?, platform: Session.Platform?) -> String {
+    /// first, so that a view of the prompt's first line shows them. `answer` says how to
+    /// give the answer.
+    static func prompt(_ request: PointRequest, code: [String], screenshot: String?, platform: Session.Platform?,
+                       answer: String = reply) -> String {
         let place = ["simulator": " in the iOS Simulator", "device": " on an iPhone", "mac": " on this Mac"][platform?.rawValue ?? ""] ?? ""
         var lines = ["\"\(request.text)\"", "",
                      "A person using the app\(place) pointed at a part of its screen and asked for this change."]
@@ -195,7 +203,7 @@ public struct Listener: Sendable {
                 + "Code, the swapify MCP tool `reload`, or `swapify reload <file>` gives you the result, with a new "
                 + "screenshot: check it. If swapify says that an edit needs a rebuild, stop and say so.",
             "",
-            "When you are done, answer with one sentence of 12 words at most that says what changed: the app shows it.",
+            answer,
         ]
         return lines.joined(separator: "\n")
     }

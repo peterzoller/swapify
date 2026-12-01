@@ -3,8 +3,9 @@
 #import <objc/runtime.h>
 
 // Point and ask. A person points at an element of the running app and says what should
-// change. `swapify listen` on the Mac takes the request with `point-next`, runs a coding
-// agent with it, and reports with `point-status`, which the app shows. This file is the
+// change. On the Mac, `swapify listen` or swapify's MCP server in a Claude Code session
+// takes the request with `point-next`, gives it to a coding agent, and reports with
+// `point-status`, which the app shows. This file is the
 // request and its state; UIKitPoint.m and AppKitPoint.m are the overlay that asks the
 // person. The overlay shows while a listener asks, and for 5 s after: until the first
 // `point-next`, an app has none of it. See docs/architecture.md, section 16.
@@ -41,7 +42,7 @@ static void heard(void) {
         if (!currentID) return SWPPointUpdateUI();
         currentID = 0;
         waiting = nil;
-        setState(@"failed", @"swapify listen stopped.");
+        setState(@"failed", @"swapify stopped listening.");
     }];
     [NSRunLoop.mainRunLoop addTimer:presence forMode:NSRunLoopCommonModes];
 }

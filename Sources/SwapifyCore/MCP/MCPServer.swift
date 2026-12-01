@@ -16,20 +16,30 @@ public final class MCPServer {
         """
 
     private let root: URL
+    /// Set when Claude Code started this server as a channel for point and ask.
+    let channel: Channel?
 
     /// `root` is where the search for `swapify.json` starts, usually the
-    /// directory the agent launched the server in.
-    public init(root: URL) {
+    /// directory the agent launched the server in. With `channel`, the server
+    /// also sends the app's point requests into the Claude Code session.
+    public init(root: URL, channel: Bool = false) {
         self.root = root
+        self.channel = channel ? Channel(root: root, send: Self.write) : nil
     }
 
     public func serve() {
         while let line = readLine(strippingNewline: true) {
             guard !line.isEmpty else { continue }
-            if let reply = reply(to: line), let data = try? JSONSerialization.data(withJSONObject: reply, options: [.withoutEscapingSlashes]) {
-                FileHandle.standardOutput.write(data + Data([0x0A]))
-            }
+            if let reply = reply(to: line) { Self.write(reply) }
         }
+    }
+
+    private static let output = NSLock()
+
+    /// Writes one message as a line. The channel writes from a thread of its own.
+    private static func write(_ message: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.withoutEscapingSlashes]) else { return }
+        output.withLock { FileHandle.standardOutput.write(data + Data([0x0A])) }
     }
 
     /// The reply to one line of input. Nil for a notification.
@@ -43,7 +53,10 @@ public final class MCPServer {
     /// Handles one JSON-RPC message. Returns nil for notifications.
     public func handle(_ message: [String: Any]) -> [String: Any]? {
         guard let method = message["method"] as? String else { return nil }
-        guard let id = message["id"], !(id is NSNull) else { return nil }  // notification
+        guard let id = message["id"], !(id is NSNull) else {  // notification
+            if method == "notifications/initialized" { channel?.start() }
+            return nil
+        }
         let params = message["params"] as? [String: Any] ?? [:]
         let meta = params["_meta"] as? [String: Any]
         let requested = meta?["io.modelcontextprotocol/protocolVersion"] as? String
@@ -57,13 +70,19 @@ public final class MCPServer {
         case "initialize":
             let asked = params["protocolVersion"] as? String ?? ""
             let version = Self.legacyVersions.contains(asked) ? asked : Self.legacyVersions[0]
+            var capabilities: [String: Any] = ["tools": [String: Any]()]
+            if channel != nil { capabilities["experimental"] = ["claude/channel": [String: Any]()] }
             return result(id: id, modern: false, [
                 "protocolVersion": version,
-                "capabilities": ["tools": [String: Any]()],
+                "capabilities": capabilities,
                 "serverInfo": serverInfo,
                 "instructions": Self.instructions,
             ])
         case "server/discover":
+            // Claude Code takes a channel's messages only on a connection that opened with
+            // `initialize`: in revision 2026-07-28 a server cannot send a message first.
+            // Refused, Claude Code opens with `initialize`.
+            if channel != nil { return error(id: id, code: -32601, message: "Method not found: \(method)") }
             return result(id: id, modern: true, [
                 "supportedVersions": Self.modernVersions + Self.legacyVersions,
                 "capabilities": ["tools": [String: Any]()],
@@ -72,7 +91,7 @@ public final class MCPServer {
         case "ping":
             return result(id: id, modern: modern, [:])
         case "tools/list":
-            return result(id: id, modern: modern, ["tools": Self.tools])
+            return result(id: id, modern: modern, ["tools": Self.tools + (channel == nil ? [] : [Self.answer])])
         case "tools/call":
             guard let name = params["name"] as? String else {
                 return error(id: id, code: -32602, message: "tools/call needs a tool name")
@@ -109,6 +128,17 @@ public final class MCPServer {
             ]),
         tool("status", "Check Xcode, the project, the build, the simulator or iPhone, and the running app."),
     ] }
+
+    /// The channel's tool, which ends a request from the app.
+    static var answer: [String: Any] {
+        tool("answer", """
+            End the request that the app sent through swapify, and show this answer in the app: one sentence \
+            of 12 words at most that says what changed, or why it could not be done.
+            """, properties: [
+                "text": ["type": "string", "description": "The answer, one sentence."],
+                "failed": ["type": "boolean", "description": "True if the request could not be done."],
+            ], required: ["text"])
+    }
 
     private static func tool(_ name: String, _ description: String, properties: [String: Any] = [:],
                              required: [String] = []) -> [String: Any] {
@@ -156,6 +186,10 @@ public final class MCPServer {
             case "status":
                 let checks = Doctor(workspace: workspace).run()
                 return ["content": [text(checks.map { "\($0.status.rawValue): \($0.name): \($0.detail)" }.joined(separator: "\n"))]]
+            case "answer":
+                guard let channel else { return failure("Unknown tool answer") }
+                guard let answer = arguments["text"] as? String else { return failure("Pass `text`.") }
+                return ["content": [text(try channel.finish(answer, failed: arguments["failed"] as? Bool == true, in: workspace))]]
             default:
                 return failure("Unknown tool \(name)")
             }
