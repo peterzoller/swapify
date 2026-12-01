@@ -150,7 +150,7 @@ point-next
 {"ok":true,"request":{"id":1,"text":"make it say Love","element":{"label":"Like","value":"","identifier":"","traits":["button"],"frame":[24,90,52,24]},"classes":["_TtC4Desk18ListViewController"],"png":"iVBORw0…"}}
 ```
 
-`swapify listen` sends this twice a second. The app shows its point button while a listener asks, and for 5 s after. Until the first `point-next`, the app shows nothing of it. A reply has a request once a person has picked an element in the app and sent what should change, and only once. `element` is as `ui` describes it, or null when the person picked no element, which is the screen as a whole. `classes` are the runtime names of the app's classes around the element, innermost first: its views and view controllers, and SwiftUI hosting views, whose names have the type of the view they host. `png` is the screen as in `snapshot` with no path, with the element framed.
+A listener sends this twice a second: `swapify listen`, or the MCP server as a channel into a Claude Code session. The app shows its point button while a listener asks, and for 5 s after. Until the first `point-next`, the app shows nothing of it. A reply has a request once a person has picked an element in the app and sent what should change, and only once. `element` is as `ui` describes it, or null when the person picked no element, which is the screen as a whole. `classes` are the runtime names of the app's classes around the element, innermost first: its views and view controllers, and SwiftUI hosting views, whose names have the type of the view they host. `png` is the screen as in `snapshot` with no path, with the element framed.
 
 ## point-status
 

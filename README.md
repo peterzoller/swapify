@@ -71,16 +71,28 @@ A save that does not change the text does nothing. Ctrl-C stops the watch.
 
 ## Point and ask
 
-Run `swapify listen` in a second terminal after `swapify run`, and the app shows a hand button. Tap it, then tap the part of the screen that should change, and say or type how. The keyboard's dictation works in the field. On a Mac, a click picks the part.
+Point at the part of your running app that should change, and say or type how. Claude Code gets the request with the element you picked, the code around it, and a screenshot. It edits the code, and each edit reloads into the app while you watch it.
 
-swapify gives the request to Claude Code on the Mac, with the element you picked, the code around it, and a screenshot. Claude edits the code, and each edit reloads into the app while you watch it. The app shows each step, such as `Editing TodayView.swift`, and then the result.
+After `swapify init` and `swapify run`, start Claude Code in the project with swapify's MCP server as a channel:
+
+```sh
+claude --dangerously-load-development-channels server:swapify
+```
+
+Claude Code asks you to confirm the development channel when it starts. Then the app shows a hand button. Tap it, then tap the part of the screen that should change, and say or type how. The keyboard's dictation works in the field. On a Mac, a click picks the part. The request arrives in your session as a message from swapify, and Claude starts on it. You can still type to Claude. When Claude is done, the app shows its one-sentence answer.
+
+Channels are a research preview of Claude Code. In a Team or Enterprise organization, an owner must turn them on first.
+
+To have each request done by an agent in print mode instead, run `swapify listen` in a second terminal:
 
 ```sh
 swapify listen                                          # Claude Code
 swapify listen --agent "codex exec -s workspace-write"  # another agent: the prompt is its last argument
 ```
 
-The button shows only while `swapify listen` runs. Claude Code runs in print mode with `--permission-mode acceptEdits`, so it edits the project's files without asking you. An agent that has no swapify hook or MCP server gets its changed files reloaded when it is done.
+The app then shows each step, such as `Editing TodayView.swift`, and the result. Claude Code runs with `--permission-mode acceptEdits`, so it edits the project's files without asking you. An agent that has no swapify hook or MCP server gets its changed files reloaded when it is done.
+
+The button shows only while a Claude Code session with the channel, or `swapify listen`, asks for requests. A Release build never has it: swapify builds Debug, and the code that draws the button loads only when swapify launches the app.
 
 ## Simulator, iPhone or Mac
 

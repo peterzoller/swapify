@@ -66,7 +66,7 @@ The server is dual-era:
 
 ## Point and ask
 
-`swapify listen` takes requests from the app: a person taps the app's hand button, taps an element and says what should change. For each request it runs an agent in the project's folder with a prompt like this one:
+A person taps the app's hand button, taps an element and says what should change. Two things on the Mac can take the request: the MCP server, as a channel into a Claude Code session, or `swapify listen`, which runs an agent for each request. Both give the agent a prompt like this one:
 
 ```text
 "make it say Love"
@@ -77,7 +77,21 @@ The app's code around it: DetailView (SwiftUI).
 A screenshot of the screen, with that part framed in pink: /…/.swapify/screens/point-1764547200.png
 ```
 
-followed by how the change reaches the app, and a request for a one-sentence answer, which the app shows. The default agent is Claude Code in print mode with `--permission-mode acceptEdits`; its hook reloads each edit. Another agent takes the prompt as the last argument of its command:
+followed by how the change reaches the app, and a request for a one-sentence answer, which the app shows.
+
+### In a Claude Code session
+
+Start Claude Code with `claude --dangerously-load-development-channels server:swapify`. The MCP server reads that command line from its parent process: nothing else tells a server that it is a channel. As a channel, it does three more things:
+
+- It refuses `server/discover`, so Claude Code opens with `initialize`. Claude Code drops a channel's messages on a connection of revision 2026-07-28, where a server cannot send a message first.
+- It declares `experimental: {"claude/channel": {}}` in its capabilities, and asks the app for requests twice a second.
+- It sends each request into the session as a `notifications/claude/channel` message, with the request's number in `meta`, and adds the tool `answer`.
+
+The prompt ends with: call the swapify tool `answer` with one sentence that says what changed. `answer` takes `text` and, for a request that could not be done, `failed`. The app shows the answer. The hook reloads each edit, as in any session. Channels are a research preview of Claude Code: the flag and the protocol can change.
+
+### In print mode
+
+`swapify listen` runs the agent once for each request. The default agent is Claude Code in print mode with `--permission-mode acceptEdits`; its hook reloads each edit. Another agent takes the prompt as the last argument of its command:
 
 ```sh
 swapify listen --agent "codex exec -s workspace-write"

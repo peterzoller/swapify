@@ -4,7 +4,9 @@
 
 ### Added
 
-- Point and ask. `swapify listen` puts a hand button in the running app, in the simulator, on an iPhone or on the Mac. Tap it, tap the part of the screen that should change, and say or type how. Claude Code, or another agent with `--agent`, gets the request with the element, the code around it and a screenshot, edits the code, and each edit reloads into the app while you watch. The app shows each step and the result.
+- Point and ask. A hand button in the running app, in the simulator, on an iPhone or on the Mac. Tap it, tap the part of the screen that should change, and say or type how. Claude Code gets the request with the element, the code around it and a screenshot, edits the code, and each edit reloads into the app while you watch. The app shows the result.
+- In a Claude Code session started with `--dangerously-load-development-channels server:swapify`, the MCP server is a channel: each request arrives in the session as a message from swapify, and Claude ends it with the new `answer` tool.
+- `swapify listen` runs an agent in print mode for each request instead: Claude Code, or another agent with `--agent`. The app shows each step.
 
 ### Changed
 
