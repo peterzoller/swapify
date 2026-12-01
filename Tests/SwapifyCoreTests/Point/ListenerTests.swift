@@ -11,7 +11,7 @@ import Testing
         let request = PointRequest(id: 1, text: "make it red", element: save)
         let prompt = Listener.prompt(request, code: ["SaveView", "TodayView (SwiftUI)"], screenshot: "/p/.swapify/screens/point-1.png",
                                      platform: .device)
-        #expect(prompt.hasPrefix("A person using the app on an iPhone pointed at a part of its screen and asked for a change:\n\n\"make it red\"\n"))
+        #expect(prompt.hasPrefix("\"make it red\"\n\nA person using the app on an iPhone pointed at a part of its screen and asked for this change.\n"))
         #expect(prompt.contains("What they pointed at: [button] \"Save\", identifier \"save\", at x 20, y 35, 57 × 25 points."))
         #expect(prompt.contains("The app's code around it: SaveView, TodayView (SwiftUI)."))
         #expect(prompt.contains("framed in pink: /p/.swapify/screens/point-1.png"))
@@ -20,7 +20,7 @@ import Testing
 
     @Test func aRequestForTheWholeScreenSaysSo() {
         let prompt = Listener.prompt(PointRequest(id: 1, text: "darker"), code: [], screenshot: nil, platform: .mac)
-        #expect(prompt.hasPrefix("A person using the app on this Mac pointed"))
+        #expect(prompt.hasPrefix("\"darker\"\n\nA person using the app on this Mac pointed"))
         #expect(prompt.contains("They pointed at the screen as a whole, not at one element."))
         #expect(!prompt.contains("code around it") && !prompt.contains("screenshot of the screen"))
     }

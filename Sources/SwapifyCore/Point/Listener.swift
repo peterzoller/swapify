@@ -175,11 +175,12 @@ public struct Listener: Sendable {
     // MARK: The prompt
 
     /// What the agent is asked: the person's words, what they pointed at, the code around
-    /// it, the screenshot, and how the change reaches the app.
+    /// it, the screenshot, and how the change reaches the app. The person's words come
+    /// first, so that a view of the prompt's first line shows them.
     static func prompt(_ request: PointRequest, code: [String], screenshot: String?, platform: Session.Platform?) -> String {
         let place = ["simulator": " in the iOS Simulator", "device": " on an iPhone", "mac": " on this Mac"][platform?.rawValue ?? ""] ?? ""
-        var lines = ["A person using the app\(place) pointed at a part of its screen and asked for a change:", "",
-                     "\"\(request.text)\"", ""]
+        var lines = ["\"\(request.text)\"", "",
+                     "A person using the app\(place) pointed at a part of its screen and asked for this change."]
         lines.append(request.element.map { "What they pointed at: \(describe($0))." }
                      ?? "They pointed at the screen as a whole, not at one element.")
         if !code.isEmpty { lines.append("The app's code around it: \(code.joined(separator: ", ")).") }

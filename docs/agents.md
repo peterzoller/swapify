@@ -69,10 +69,9 @@ The server is dual-era:
 `swapify listen` takes requests from the app: a person taps the app's hand button, taps an element and says what should change. For each request it runs an agent in the project's folder with a prompt like this one:
 
 ```text
-A person using the app in the iOS Simulator pointed at a part of its screen and asked for a change:
-
 "make it say Love"
 
+A person using the app in the iOS Simulator pointed at a part of its screen and asked for this change.
 What they pointed at: [button] "Like", at x 24, y 90, 52 × 24 points.
 The app's code around it: DetailView (SwiftUI).
 A screenshot of the screen, with that part framed in pink: /…/.swapify/screens/point-1764547200.png
