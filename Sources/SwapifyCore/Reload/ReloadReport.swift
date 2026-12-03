@@ -44,6 +44,9 @@ public struct ReloadReport: Codable, Sendable {
     /// live beside each object until the next build, because the objects keep the layout
     /// they were made with (SideFields).
     public var sideFields: [String]?
+    /// Whether the screenshot differs from the screen before the patch loaded. Nil when
+    /// there is no screenshot, or no screen from before.
+    public var screenChanged: Bool?
     /// The app's log lines since the last result.
     public var log: ConsoleLog.Lines?
 
@@ -59,7 +62,7 @@ public struct ReloadReport: Codable, Sendable {
     /// One line for the person who watches the agent.
     public var headline: String {
         switch status {
-        case .live: return "swapify: \(names) live in \(timings.total) ms"
+        case .live: return "swapify: \(names) live in \(timings.total) ms" + (screenChanged == false ? ", the screen did not change" : "")
         case .compileError: return "swapify: \(names) does not compile, the app keeps the previous code"
         case .needsRebuild: return "swapify: \(names) needs a rebuild" + (changedType.map { ", the layout of \($0) changed" } ?? "")
         case .failed: return "swapify: \(names) was not applied"
@@ -72,6 +75,9 @@ public struct ReloadReport: Codable, Sendable {
         switch status {
         case .live:
             text = "swapify: \(names) is live in the running app (generation \(generation ?? 0), \(timings.total) ms)."
+            if screenChanged == false {
+                text += " The screen did not change: what the edit changed is not on this screen, or shows only after an action."
+            }
             if let sideFields {
                 text += " \(sideFields.joined(separator: ", ")) live\(sideFields.count == 1 ? "s" : "") beside existing objects until the next build."
             }

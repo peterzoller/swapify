@@ -32,6 +32,7 @@ enum Terminal {
         case .live:
             let t = report.timings
             print("\(green("✓ live")) \(bold(names))  \(dim("generation \(report.generation ?? 0)"))")
+            if report.screenChanged == false { print("  " + yellow("the screen did not change")) }
             let send = t.transfer.map { " · send \($0) ms" } ?? ""
             print(dim("  compile \(t.compile) ms · link \(t.link) ms\(send) · patch \(t.patch) ms · refresh \(t.refresh) ms · total \(t.total) ms"))
             if let screenshot = report.screenshot { print("  \(dim("screenshot")) \(screenshot)") }

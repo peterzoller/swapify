@@ -126,12 +126,18 @@ try:
 
     edit(list_view, '.navigationTitle("Today")', '.navigationTitle("Inbox")')
     result = cli("reload", list_view)
-    check("visual edit is live", result["status"] == "live" and "Inbox" in result["visibleText"], result)
+    check("visual edit is live", result["status"] == "live" and "Inbox" in result["visibleText"]
+          and result.get("screenChanged") is True, result)
     check("warm reload under 2 s", result["status"] == "live" and result["timings"]["total"] < 2000,
           result.get("timings"))
     patched_probe = [label for label in labels() if label.endswith(".Probe")]
     check("a private type keeps the app's metadata", built_probe and patched_probe == built_probe,
           {"built": built_probe, "patched": patched_probe})
+
+    open(list_view, "a").write("// a comment\n")
+    result = cli("reload", list_view)
+    check("a reload that changes nothing on screen says so", result["status"] == "live" and result.get("screenChanged") is False,
+          result)
 
     edit(list_view, '.navigationTitle("Inbox")', ".navigationTitle(missingName)")
     result = cli("reload", list_view)

@@ -22,6 +22,18 @@ import Testing
         #expect(report.headline == "swapify: View.swift live in 512 ms")
     }
 
+    @Test func aReloadThatChangesNothingOnScreenSaysSo() {
+        var report = ReloadReport(status: .live, files: ["/p/Model.swift"])
+        report.timings.total = 512
+        report.screenChanged = false
+        #expect(report.headline == "swapify: Model.swift live in 512 ms, the screen did not change")
+        #expect(report.summary == "swapify: Model.swift is live in the running app (generation 0, 512 ms). The screen did not change: "
+                + "what the edit changed is not on this screen, or shows only after an action.")
+        report.screenChanged = true
+        #expect(report.headline == "swapify: Model.swift live in 512 ms")
+        #expect(!report.summary.contains("did not change"))
+    }
+
     @Test func rebuildSummaryNamesTheTypeAndReason() {
         var report = ReloadReport(status: .needsRebuild, files: ["/p/Model.swift"])
         report.changedType = "TaskItem"

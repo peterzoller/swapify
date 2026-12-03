@@ -44,6 +44,7 @@ public struct Reloader: Sendable {
         }
         session = changed.session
         let agent = Agent(workspace: workspace).keepingConnection()
+        let before = snapshot ? ScreenBefore(launch: session.launch, file: workspace.screens.appendingPathComponent("reload-before.png")) : nil
 
         // dlopen returns the image it already loaded for a known path, so every
         // attempt, failed ones too, gets a new directory.
@@ -68,7 +69,7 @@ public struct Reloader: Sendable {
         report.compiled = units.map(\.source.file)
         report.timings.compile = milliseconds(since: start)
         let (result, sideFields) = try load(units, session: session, agent: agent, directory: directory, report: report,
-                                            generation: generation, snapshot: snapshot, start: start)
+                                            generation: generation, before: before, start: start)
         if result.status == .live { try changed.loaded(sideFields: sideFields) }
         return result
     }
@@ -76,7 +77,7 @@ public struct Reloader: Sendable {
     /// Builds a library from compiled files (PatchBuilder) and loads it. Also returns
     /// whether the patch has side fields.
     private func load(_ units: [PatchCompiler.Unit], session: Session, agent: Agent, directory: URL, report: ReloadReport,
-                      generation: Int, snapshot: Bool, start: ContinuousClock.Instant) throws -> (ReloadReport, sideFields: Bool) {
+                      generation: Int, before: ScreenBefore?, start: ContinuousClock.Instant) throws -> (ReloadReport, sideFields: Bool) {
         var report = report
         // What the agent's layout guard refused, for the second library.
         var refusal: PatchBuilder.Refusal?
@@ -99,7 +100,7 @@ public struct Reloader: Sendable {
                 report.reason = nil
                 report.errors = []
                 report.sideFields = patch.sideFields
-                var applied = try apply(patch.dylib, agent: agent, report: report, generation: generation, snapshot: snapshot,
+                var applied = try apply(patch.dylib, agent: agent, report: report, generation: generation, before: before,
                                         start: start, sideTypes: patch.sideTypes ?? [])
                 if applied.status != .live { applied.sideFields = nil }  // another type changed too, such as a struct
                 // The agent's guard refused a class that the Mac's could not check: a file
@@ -122,11 +123,13 @@ public struct Reloader: Sendable {
         return errors.isEmpty ? outputs : errors
     }
 
-    /// Loads the patch at `dylib`, refreshes the screen, and reads it.
+    /// Loads the patch at `dylib`, refreshes the screen, and reads it: whether it differs
+    /// from the screen `before`, if there is one, and otherwise nothing.
     /// With `sideTypes`, the agent's layout guard skips those classes: SideFields kept their objects valid.
-    private func apply(_ dylib: URL, agent: Agent, report: ReloadReport, generation: Int, snapshot: Bool,
+    private func apply(_ dylib: URL, agent: Agent, report: ReloadReport, generation: Int, before: ScreenBefore?,
                        start: ContinuousClock.Instant, sideTypes: [String] = []) throws -> ReloadReport {
         var report = report, generation = generation
+        let digest = before?.digest
         let load = try agent.load(dylib, sideTypes: sideTypes)
         report.timings.transfer = load.transferMs
         switch load.answer {
@@ -150,9 +153,10 @@ public struct Reloader: Sendable {
         report.status = .live
         if let error = refresh.error { report.errors = [error] }
 
-        if snapshot {
+        if before != nil {
             report.screenshot = try? agent.snapshot(to: workspace.screens.appendingPathComponent("reload-\(generation).png"))
             report.visibleText = try? agent.visibleText()
+            if let digest, let after = report.screenshot.flatMap(ScreenBefore.digest(ofFile:)) { report.screenChanged = after != digest }
         }
         report.timings.total = milliseconds(since: start)
         return report
