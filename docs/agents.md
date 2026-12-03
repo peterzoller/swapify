@@ -52,7 +52,7 @@ The server finds the project from its working directory: the nearest `swapify.js
 | `reload` | `files`: paths of the edited Swift files | Summary text with the app's log, and the screenshot as an image when live |
 | `ui` | none | One line per visible element: traits, label, value, frame |
 | `tap` | `label`: accessibility label or identifier | The visible text and the app's log after the tap |
-| `eval` | `code`: Swift, an expression or statements; `file`: a file whose module the code runs in | The code's value, the app's log, and the screenshot as an image when the screen changed |
+| `eval` | `code`: Swift, an expression or statements; `file`: a file whose module the code runs in | The code's value, the app's log, and the screenshot as an image when the screen changed, or how the app crashed after the code ran |
 | `log` | none | What the app wrote since the last result |
 | `screenshot` | `full`: whole simulator screen | The image and its path |
 | `run` | `target` (`simulator`, `device` or `mac`; without it, where the app ran last), `udid` | Build and launch summary |

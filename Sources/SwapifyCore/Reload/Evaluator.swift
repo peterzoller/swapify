@@ -91,20 +91,25 @@ public struct Evaluator: Sendable {
         let result = try agent.call(EvalSource.entry(id))
         report.status = result.threw ? .threw : .ran
         report.value = result.value.hasSuffix("\n") ? String(result.value.dropLast()) : result.value
-        // The patch also brought changed files that the code needs, or that every patch
-        // has, up to date: their views redraw, as after a reload.
-        if units.count > 1 { _ = try agent.refresh() }
-        // What the code changed shows after SwiftUI's next update.
-        Thread.sleep(forTimeInterval: 0.2)
-        if let digest, let screenshot = try? agent.snapshot(to: workspace.screens.appendingPathComponent("reload-eval-\(generation).png")),
-           ScreenBefore.digest(ofFile: screenshot) != digest {
-            report.screenChanged = true
-            report.screenshot = screenshot
-            report.visibleText = try? agent.visibleText()
-        } else if digest != nil {
-            report.screenChanged = false
-        }
         report.ms = milliseconds(since: start)
+        // What the code changed shows after SwiftUI's next update, and an app that crashes
+        // on the new state crashes then.
+        do {
+            // The patch also brought changed files that the code needs, or that every patch
+            // has, up to date: their views redraw, as after a reload.
+            if units.count > 1 { _ = try agent.refresh() }
+            Thread.sleep(forTimeInterval: 0.2)
+            guard let digest else { _ = try agent.ping(); return report }
+            let screenshot = try agent.snapshot(to: workspace.screens.appendingPathComponent("reload-eval-\(generation).png"))
+            report.screenChanged = ScreenBefore.digest(ofFile: screenshot) != digest
+            if report.screenChanged == true {
+                report.screenshot = screenshot
+                report.visibleText = try agent.visibleText()
+            }
+        } catch {
+            report.status = .crashed
+            report.errors = ["\(error)"]
+        }
         return report
     }
 
@@ -227,6 +232,8 @@ public struct EvalReport: Codable, Sendable {
         case ran
         /// The code threw. `value` is the error.
         case threw
+        /// The code ran, and then the app crashed, or stopped answering: `errors` says how.
+        case crashed
         /// The code does not compile. Nothing ran.
         case compileError
         /// The code did not run: the patch did not build or load.
@@ -263,6 +270,9 @@ public struct EvalReport: Codable, Sendable {
             }
         case .threw:
             text = "swapify: the code threw: \(value ?? "")"
+        case .crashed:
+            text = "swapify: the code ran in the app" + (value?.isEmpty == false ? " and returned:\n\(value ?? "")\n" : ". ")
+                + errors.joined(separator: "\n")
         case .compileError:
             text = "swapify: the code does not compile, so nothing ran.\n" + errors.joined(separator: "\n")
         case .failed:

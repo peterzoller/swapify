@@ -48,7 +48,7 @@ The MCP tools `ui`, `tap`, `screenshot`, and `log` do the same, and `tap` return
 - Set up the state you need, or open the screen you changed instead of tapping your way there, for example `swapify eval 'instances(of: Router.self)[0].path.append(.settings)'` in an app with such a router.
 - An expression returns its value. Statements end with `return value` to return one. What the code prints comes back in the log.
 
-When the code changes the screen, the result has a screenshot and the visible text. Change the app's code in its Swift files, not with eval: eval runs once and leaves the files as they are.
+When the code changes the screen, the result has a screenshot and the visible text. If the app crashes on the state the code set up, the result says how and on which line: set up the state a bug needs, and the crash points at the code to fix. Change the app's code in its Swift files, not with eval: eval runs once and leaves the files as they are.
 
 ## What needs a rebuild
 

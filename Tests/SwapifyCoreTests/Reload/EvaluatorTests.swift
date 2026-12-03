@@ -83,6 +83,11 @@ import Testing
         var threw = EvalReport(status: .threw)
         threw.value = "notFound"
         #expect(threw.summary == "swapify: the code threw: notFound")
+        var crashed = EvalReport(status: .crashed)
+        crashed.value = ""
+        crashed.errors = ["The app crashed: Fatal error: Division by zero, in Week.average.getter, Week.swift:58."]
+        #expect(crashed.summary == "swapify: the code ran in the app. The app crashed: Fatal error: Division by zero, "
+                + "in Week.average.getter, Week.swift:58.")
         var broken = EvalReport(status: .compileError)
         broken.errors = ["eval:1:1: error: cannot find 'x' in scope"]
         #expect(broken.summary == "swapify: the code does not compile, so nothing ran.\neval:1:1: error: cannot find 'x' in scope")

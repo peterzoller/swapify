@@ -85,7 +85,7 @@ swapify eval 'instances(of: TaskModel.self)[0].items.append(TaskItem(title: "Buy
 swapify eval 'UIApplication.shared.open(URL(string: "myapp://settings")!)'
 ```
 
-An expression prints its value, and statements end with `return` to give one. `instances(of: T.self)` gives the live objects of a class, found in the app's memory, such as a model that only a SwiftUI view's state holds. When the code changes the screen, the result has a screenshot and the visible text. A coding agent uses it to read the app's state, to set up the state it needs, or to open the screen it changed without tapping its way there. `--in <file>` runs the code in that file's module, such as a Swift package's. `private` members are out of its reach.
+An expression prints its value, and statements end with `return` to give one. `instances(of: T.self)` gives the live objects of a class, found in the app's memory, such as a model that only a SwiftUI view's state holds. When the code changes the screen, the result has a screenshot and the visible text. If the app crashes on the state that the code set up, the result says how and on which line, as after a reload: a way to reproduce a crash. A coding agent uses it to read the app's state, to set up the state it needs, or to open the screen it changed without tapping its way there. `--in <file>` runs the code in that file's module, such as a Swift package's. `private` members are out of its reach.
 
 ## Point and ask
 

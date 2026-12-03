@@ -64,6 +64,10 @@ enum Terminal {
             }
         case .threw:
             print("\(red("✗ threw")) \(report.value ?? "")")
+        case .crashed:
+            if let value = report.value, !value.isEmpty { print(value) }
+            print(red("✗ the app stopped after the code ran"))
+            report.errors.forEach { print("  \($0)") }
         case .compileError:
             print(red("✗ does not compile"))
             report.errors.forEach { print("  \($0)") }
