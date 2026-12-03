@@ -12,7 +12,8 @@ public final class MCPServer {
         swapify patches edited Swift files into the iOS or macOS app that `run` launched, in the simulator, on an \
         iPhone or on this Mac, in about a second, without a rebuild. App state stays. After you edit Swift \
         files, new files too, call `reload` with their paths, then check the returned screenshot and visible \
-        text. Use `ui` and `tap` to test behavior. If `reload` says an edit needs a rebuild, call `run`.
+        text. Use `ui` and `tap` to test behavior, and `eval` to read or set the app's state or to open the screen \
+        you changed. If `reload` says an edit needs a rebuild, call `run`.
         """
 
     private let root: URL
@@ -126,6 +127,15 @@ public final class MCPServer {
                            "description": "Where to run: the iOS simulator, the connected iPhone, or this Mac for a macOS app."],
                 "udid": ["type": "string", "description": "The simulator's UDID, or the iPhone's name or UDID when several are connected."],
             ]),
+        tool("eval", """
+            Run Swift code inside the running app, once, on the main thread, and return its value. The code compiles \
+            as a file of the app's module, so it can read and change the app's state, open a screen, or call internal \
+            functions, without a rebuild or a debugger; `private` members are out of its reach. An expression returns \
+            its value. Statements end with `return` to return one.
+            """, properties: [
+                "code": ["type": "string", "description": "Swift code: an expression, or statements."],
+                "file": ["type": "string", "description": "A Swift file of the app's build: the code runs in its module, such as a package's."],
+            ], required: ["code"]),
         tool("log", "The app's log since the last result: its print, Logger and NSLog lines. Reload and tap results have it too."),
         tool("status", "Check Xcode, the project, the build, the simulator or iPhone, and the running app."),
     ] }
@@ -170,6 +180,12 @@ public final class MCPServer {
                 return ["content": [text("Tapped \"\(tapped?.label ?? label)\". Visible text: "
                                          + (try control.visibleText()).joined(separator: " | ")
                                          + (ConsoleLog(workspace: workspace).unread().map { "\n" + $0.text } ?? ""))]]
+            case "eval":
+                guard let code = arguments["code"] as? String else { return failure("Pass `code`.") }
+                let report = try Evaluator(workspace: workspace).evaluate(code, in: arguments["file"] as? String)
+                var content = [text(report.summary)]
+                if let screenshot = report.screenshot, let image = image(screenshot) { content.append(image) }
+                return ["content": content, "isError": report.status != .ran]
             case "log":
                 return ["content": [text(ConsoleLog(workspace: workspace).unread(limit: 200)?.text ?? "The app wrote nothing since the last result.")]]
             case "screenshot":

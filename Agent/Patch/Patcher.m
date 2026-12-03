@@ -439,3 +439,24 @@ NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes) {
     result[@"patchMs"] = @(done - loaded);
     return result;
 }
+
+// `swapify eval`: the CLI compiles the code into a patch with a C entry of a name used
+// once, `load`s it, and calls the entry. The entry returns its result as text that it
+// allocated, and sets `threw` if the code threw.
+NSDictionary *SWPPatcherCall(NSString *symbol) {
+    char *(*entry)(int *threw) = (char *(*)(int *))dlsym(RTLD_DEFAULT, symbol.UTF8String);
+    if (!entry) return @{@"ok" : @NO, @"error" : [@"no loaded patch has " stringByAppendingString:symbol]};
+    __block char *text;
+    __block int threw = 0;
+    __block double ms;
+    void (^call)(void) = ^{
+        double start = SWPNowMs();
+        text = entry(&threw);
+        ms = SWPNowMs() - start;
+    };
+    if (NSThread.isMainThread) call();
+    else dispatch_sync(dispatch_get_main_queue(), call);
+    NSString *value = text ? [NSString stringWithUTF8String:text] : nil;
+    free(text);
+    return @{@"ok" : @YES, @"value" : value ?: @"", @"threw" : @((BOOL)(threw != 0)), @"ms" : @(ms)};
+}

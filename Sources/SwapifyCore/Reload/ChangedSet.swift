@@ -16,6 +16,8 @@ struct ChangedSet {
     /// The files of the request that the build did not compile and no reload has compiled yet.
     private let candidates: [String]
     private var compiled: [(unit: PatchCompiler.Unit, links: FileLinks)] = []
+    /// False for an eval's code, which never joins the saved session.
+    private let saves: Bool
 
     /// A file of the request cannot be compiled. The description says why.
     struct Problem: Error, CustomStringConvertible {
@@ -35,6 +37,20 @@ struct ChangedSet {
         self.workspace = workspace
         self.session = session
         self.files = files
+        saves = true
+    }
+
+    /// Starts a patch for an eval's code in `file`, a new file that compiles with the
+    /// command of `anchor`. The patch compiles the changed files that the code needs too,
+    /// and nothing of it is saved: the code is in this patch only.
+    init(evaluating file: String, with anchor: String, session: Session, workspace: Workspace) {
+        var session = session
+        session.build.borrowed[file] = anchor
+        self.workspace = workspace
+        self.session = session
+        files = [file]
+        candidates = []
+        saves = false
     }
 
     enum Compiled {
@@ -62,7 +78,7 @@ struct ChangedSet {
             let sources = try session.patchSources(next, directory: directory, startingAt: compiled.count)
             switch try compile(sources, compiled.count) {
             case .failed(let errors):
-                try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: errors)))
+                if saves { try workspace.save(session.forgetting(Self.failingByThemselves(candidates, errors: errors))) }
                 return .failed(errors, files: compiled.map(\.unit.source.file) + next)
             case .compiled(let units):
                 for unit in units {
@@ -74,7 +90,7 @@ struct ChangedSet {
             next = FileLinks.needed(from: pool.subtracting(compiled.map(\.unit.source.file)), compiled: compiled.map(\.links),
                                     everything: everything, known: workspace.currentLinks)
         }
-        try workspace.save(session)
+        if saves { try workspace.save(session) }
         return .compiled(compiled.map(\.unit))
     }
 

@@ -52,6 +52,28 @@ enum Terminal {
         display(report.log)
     }
 
+    /// An eval's value goes to standard output as it is, and its time to standard error.
+    static func display(_ report: EvalReport) {
+        switch report.status {
+        case .ran:
+            if let value = report.value, !value.isEmpty { print(value) }
+            progress("ran in the app in \(report.ms) ms")
+            if report.screenChanged == true, let screenshot = report.screenshot {
+                print("  \(dim("screen changed")) \(screenshot)")
+                if let text = report.visibleText, !text.isEmpty { print("  \(dim("visible       ")) \(text.joined(separator: " | "))") }
+            }
+        case .threw:
+            print("\(red("✗ threw")) \(report.value ?? "")")
+        case .compileError:
+            print(red("✗ does not compile"))
+            report.errors.forEach { print("  \($0)") }
+        case .failed:
+            print(red("✗ did not run"))
+            report.errors.forEach { print("  \($0)") }
+        }
+        display(report.log)
+    }
+
     /// The app's log lines since the last result, if it wrote any.
     static func display(_ log: ConsoleLog.Lines?) {
         guard let log else { return }

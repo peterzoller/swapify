@@ -117,6 +117,22 @@ private final class Fixture {
         #expect(project.rounds == [[project.a], [project.b]])
     }
 
+    /// An eval's code compiles as a new file with the command it borrows, and the session
+    /// keeps nothing of it.
+    @Test func anEvalsCodeCompilesAndIsNotSaved() throws {
+        let project = Fixture()
+        defer { project.remove() }
+        let session = project.session(changed: [project.b])
+        try project.workspace.save(session)
+        let code = project.workspace.patches.path + "/2-eval-1/swapify-eval.swift"
+        var changed = ChangedSet(evaluating: code, with: project.a, session: session, workspace: project.workspace)
+        let result = try changed.compile(in: project.workspace.patches) { project.compile($0, first: $1) }
+        guard case .compiled(let units) = result else { Issue.record("expected a compiled patch"); return }
+        #expect(units.first?.source.file == code && units.first?.source.isNew == true)
+        let saved = project.workspace.loadSession().build
+        #expect(saved.borrowed[code] == nil && saved.changed == [project.b])
+    }
+
     /// A file the build did not compile is in the saved session only once it has compiled.
     @Test func aNewFileJoinsTheSessionOnceThePatchCompiles() throws {
         let project = Fixture()

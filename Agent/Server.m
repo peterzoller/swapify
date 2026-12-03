@@ -63,6 +63,7 @@ static NSDictionary *handle(NSString *line) {
             @"device" : @((BOOL)!SWP_ON_MAC), @"traced" : @(traced()),  // device: no debugger check
         };
     if ([line hasPrefix:@"load "]) return SWPPatcherLoad([line substringFromIndex:5], nil);
+    if ([line hasPrefix:@"call "]) return SWPPatcherCall([line substringFromIndex:5]);
     if ([line hasPrefix:@"load-side "]) {  // load-side <$s…Mn,…> <path>: the path may contain spaces
         NSString *rest = [line substringFromIndex:10];
         NSRange space = [rest rangeOfString:@" "];

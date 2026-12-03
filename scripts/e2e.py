@@ -251,6 +251,17 @@ try:
     check("app type's stored properties still need a rebuild", result["status"] == "needsRebuild", result)
     edit(list_view, "    let model: TaskModel\n    let extra = 1\n", "    let model: TaskModel\n")
 
+    # Code that runs in the app: the model, which only SwiftUI state holds, is found and changed.
+    result = cli("eval", "instances(of: TaskModel.self).count")
+    check("eval finds the live model", result.get("status") == "ran" and result.get("value") == "- 1", result)
+    result = cli("eval", 'instances(of: TaskModel.self)[0].items.append(TaskItem(title: "Added by eval"))')
+    check("eval changes the app's state and shows the screen",
+          result.get("status") == "ran" and result.get("screenChanged") is True and "Added by eval" in result.get("visibleText", []),
+          {key: value for key, value in result.items() if key != "log"})
+    result = cli("eval", "let a = 1\nmissingThing + a")
+    check("an eval compile error has its place in the code",
+          result.get("status") == "compileError" and any(e.startswith("eval:2:1: error:") for e in result.get("errors", [])), result)
+
     # What the reloaded code prints is in the result: once, with its count.
     edit(list_view, "    var body: some View {\n", '    var body: some View {\n        let _ = print("e2e body")\n')
     result = cli("reload", list_view)

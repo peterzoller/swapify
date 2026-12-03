@@ -126,9 +126,14 @@ public enum Xcode {
         guard let bundleID = plist?["CFBundleIdentifier"] as? String else {
             throw SwapifyError("\(app.lastPathComponent) has no CFBundleIdentifier")
         }
-        // The module is named after the product, with what an identifier cannot have as `_`.
         let executable = plist?["CFBundleExecutable"] as? String ?? app.deletingPathExtension().lastPathComponent
+        return (app, bundleID, moduleName(ofExecutable: executable))
+    }
+
+    /// The Swift module of an app with this executable: named after the product, with what
+    /// an identifier cannot have as `_`.
+    static func moduleName(ofExecutable executable: String) -> String {
         let module = String(executable.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })
-        return (app, bundleID, module.first?.isNumber == true ? "_" + module : module)
+        return module.first?.isNumber == true ? "_" + module : module
     }
 }

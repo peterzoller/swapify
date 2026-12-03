@@ -1,7 +1,7 @@
 import Foundation
 
 /// The wire protocol version this CLI speaks. See docs/protocol.md.
-public let agentProtocolVersion = 3
+public let agentProtocolVersion = 4
 
 public struct AgentPing: Decodable, Sendable {
     public var ok: Bool
@@ -139,7 +139,15 @@ private struct OKReply: Decodable {
     var error: String?
 }
 
-/// SwapifyAgent inside the app, and what it can do: `ping`, `load`, `refresh`,
+private struct CallReply: Decodable {
+    var ok: Bool
+    var value: String?
+    var threw: Bool?
+    var ms: Double?
+    var error: String?
+}
+
+/// SwapifyAgent inside the app, and what it can do: `ping`, `load`, `call`, `refresh`,
 /// `snapshot`, `elements`, `visibleText` and `tap`. Only this file knows the wire
 /// protocol: one command per line, one JSON object per line back, and `auth <token>`
 /// first on each connection. A simulator or macOS app listens on 127.0.0.1 and shares
@@ -209,6 +217,17 @@ public struct Agent: Sendable {
         }
         return PatchLoad(answer: .loaded(generation: reply.generation, ms: Int((reply.dlopenMs ?? 0) + (reply.patchMs ?? 0))),
                          transferMs: transfer)
+    }
+
+    /// Runs the entry `symbol` of a loaded eval patch on the app's main thread (`swapify
+    /// eval`). Returns what the code returned, as text, whether it threw, and the time it took.
+    public func call(_ symbol: String) throws -> (value: String, threw: Bool, ms: Int) {
+        let reply = try send("call \(symbol)", as: CallReply.self)
+        guard reply.ok else {
+            throw SwapifyError(reply.error?.hasPrefix("unknown command") == true
+                ? "The app's agent is older than this swapify. Run `swapify run` again." : reply.error ?? "The app did not run the code.")
+        }
+        return (reply.value ?? "", reply.threw == true, Int(reply.ms ?? 0))
     }
 
     /// Redraws what the last patch changed. Returns the time in ms, and the agent's

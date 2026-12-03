@@ -25,7 +25,7 @@ typedef UIColor SWPColor;
 // the comments call "device".
 #define SWP_ON_MAC (TARGET_OS_SIMULATOR || TARGET_OS_OSX)
 
-#define SWP_PROTOCOL_VERSION 3
+#define SWP_PROTOCOL_VERSION 4
 #define SWP_LOG(...) fprintf(stderr, "[swapify] " __VA_ARGS__)
 
 double SWPNowMs(void);
@@ -83,6 +83,8 @@ void SWPPatcherStart(void);
 // moved to side storage (Patch/SideFields.m); the layout guard skips them.
 NSDictionary *SWPPatcherLoad(NSString *path, NSSet<NSString *> *sideTypes);
 int SWPPatcherGeneration(void);
+// Runs the entry of a loaded eval patch on the main thread, and returns what it returned.
+NSDictionary *SWPPatcherCall(NSString *symbol);
 
 // Refresh/SwiftUIRefresh.m: re-renders SwiftUI. Main thread only.
 BOOL SWPSwiftUILoaded(void);
