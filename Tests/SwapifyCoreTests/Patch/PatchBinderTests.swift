@@ -122,6 +122,46 @@ import Testing
         #expect(throws: SwapifyError.self) { try PatchBinder.bind(patch, exports: Self.exports) }
     }
 
+    /// A key path to a computed property of a class the app has, such as an `@Observable`
+    /// one, names the property by a method descriptor inside the class's descriptor.
+    static let keyPathPatch = #"""
+        %swift.method_descriptor = type { i32, i32 }
+        @"$s1A3BazCMn" = constant <{ i32, i32, %swift.method_descriptor }> <{ i32 80, i32 0, %swift.method_descriptor zeroinitializer }>, section "__TEXT,__constg_swiftt", align 4
+        @keypath = private global <{ i32, i32, i32, i32 }> <{ i32 0, i32 37748736, i32 trunc (i64 sub (i64 ptrtoint (ptr getelementptr inbounds (<{ i32, i32, %swift.method_descriptor }>, ptr @"$s1A3BazCMn", i32 0, i32 2) to i64), i64 ptrtoint (ptr getelementptr inbounds (<{ i32, i32, i32, i32 }>, ptr @keypath, i32 0, i32 2) to i64)) to i32), i32 trunc (i64 sub (i64 ptrtoint (ptr @"$s1A3BazC4nameSSvpACTK" to i64), i64 ptrtoint (ptr getelementptr inbounds (<{ i32, i32, i32, i32 }>, ptr @keypath, i32 0, i32 3) to i64)) to i32) }>, section "__TEXT,__const", align 8
+
+        define linkonce_odr hidden swiftcc void @"$s1A3BazC4nameSSvpACTK"() #0 {
+        entry:
+          ret void
+        }
+
+        define swiftcc ptr @"$s1A3useyyF"() #0 {
+        entry:
+          %0 = call ptr @swift_getKeyPath(ptr @keypath, ptr undef)
+          ret ptr %0
+        }
+
+        declare ptr @swift_getKeyPath(ptr, ptr)
+
+        attributes #0 = { noinline }
+
+        """#
+
+    /// The key path's identity goes through a pointer to the app's method descriptor, and
+    /// its header says so: the key path equals the app's.
+    @Test func makesAKeyPathsIdentityInTheAppIndirect() throws {
+        let bound = try PatchBinder.bind(Self.keyPathPatch, exports: ["$s1A3BazCMn", "$s1A3useyyF"]).ir
+        #expect(bound.contains(#"i32 37748738, i32 trunc (i64 sub (i64 ptrtoint (ptr @"got.keypath.0" to i64)"#))
+        #expect(bound.contains(#"@"got.keypath.0" = private unnamed_addr constant ptr getelementptr inbounds "#
+                               + #"(<{ i32, i32, %swift.method_descriptor }>, ptr @"$s1A3BazCMn", i32 0, i32 2)"#))
+        #expect(bound.contains(#"ptr @"$s1A3BazC4nameSSvpACTK" to i64"#))  // the getter stays the patch's
+    }
+
+    /// Any other relative reference into the app, also into a part of a symbol, is refused.
+    @Test func refusesARelativeReferenceIntoAPartOfTheApp() {
+        let patch = Self.keyPathPatch.replacingOccurrences(of: "i32 37748736", with: "i32 16777216")  // a struct component
+        #expect(throws: SwapifyError.self) { try PatchBinder.bind(patch, exports: ["$s1A3BazCMn", "$s1A3useyyF"]) }
+    }
+
     @Test func declarationDropsLinkageAndParameterNames() {
         #expect(PatchBinder.declaration("define internal swiftcc void @f(i64 %0, ptr swiftself %self) #2 {\n")
                 == "declare swiftcc void @f(i64, ptr swiftself) #2\n")

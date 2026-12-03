@@ -17,7 +17,10 @@ import Foundation
 ///    export (new in the edit) keep their records.
 /// 3. A direct symbolic reference to an imported descriptor cannot point into
 ///    another image, so it becomes an indirect one through a local `got.` pointer,
-///    as Swift emits for types of other modules.
+///    as Swift emits for types of other modules. So does the identity of a key
+///    path's computed property, such as an `@Observable` property's, which points
+///    into its class's descriptor: the key path then has the app's identity, and
+///    equals the app's key paths to the property.
 enum PatchBinder {
     struct Result {
         var ir: String
@@ -101,6 +104,7 @@ enum PatchBinder {
 
         var output = ""
         var got = Set<String>()
+        var keyPathSlots: [String: String] = [:]
         var relative: [(String, String)] = []
         for entity in module.entities {
             guard let name = entity.name else {
@@ -117,13 +121,19 @@ enum PatchBinder {
                 output += entity.kind == .function ? declaration(entity.text)
                     : "\(IRModule.quoted(name)) = external global i8, align 8\n"
             } else if reachable.contains(name), let text = texts[name] {
-                let indirect = makeIndirect(text, imported: imported, got: &got)
+                var indirect = makeIndirect(text, imported: imported, got: &got)
+                if name == "keypath" || name.hasPrefix("keypath.") {
+                    indirect = makeKeyPathIDsIndirect(indirect, imported: imported, slots: &keyPathSlots)
+                }
                 relative += relativeTargets(indirect).filter(imported.contains).map { (name, $0) }
                 output += indirect
             }
         }
         for target in got.sorted() where module["got." + target] == nil {
             output += "\(IRModule.quoted("got." + target)) = private unnamed_addr constant ptr \(IRModule.quoted(target))\n"
+        }
+        for (target, slot) in keyPathSlots.sorted(by: { $0.value < $1.value }) {
+            output += "\(IRModule.quoted(slot)) = private unnamed_addr constant ptr \(target)\n"
         }
         if let (from, to) = relative.first {
             throw SwapifyError("The patch needs a relative reference from \(from) to the app's \(to), which a separate image cannot have.")
@@ -231,9 +241,11 @@ enum PatchBinder {
         return String(decoding: result + bytes[copied...], as: UTF8.self)
     }
 
-    /// The targets of every relative reference, `sub (i64 ptrtoint (ptr @X to i64)`.
+    /// The targets of every relative reference, `sub (i64 ptrtoint (ptr @X to i64)`, and
+    /// the bases of those into a symbol, `sub (i64 ptrtoint (ptr getelementptr (…, ptr @X, …)`.
     private static func relativeTargets(_ text: String) -> [String] {
         let bytes = Array(text.utf8), marker = Array(relativeReference.utf8), tail = Array(" to i64)".utf8)
+        let into = Array("sub (i64 ptrtoint (ptr getelementptr".utf8), base = Array(", ptr @".utf8)
         var targets: [String] = []
         var from = 0
         while let found = IRModule.offset(of: marker, in: bytes, from: from) {
@@ -242,6 +254,89 @@ enum PatchBinder {
                 targets.append(target)
             }
         }
+        from = 0
+        while let found = IRModule.offset(of: into, in: bytes, from: from) {
+            from = found + into.count
+            if let at = IRModule.offset(of: base, in: bytes, from: from), let (target, _) = IRModule.scanName(bytes, from: at + base.count - 1) {
+                targets.append(target)
+            }
+        }
         return targets
+    }
+
+    /// The fields of a key path pattern, `@keypath = … <{ i32, … }> <{ i32 …, … }>`: its
+    /// header, then its components. A computed component's header, discriminator 2 in bits
+    /// 24 to 30, comes before its identity. An identity that points into the app is
+    /// resolved through a pointer instead (resolution 2 in the low bits), which `slots`
+    /// names: the key path runtime reads the pointer when it makes the key path.
+    static func makeKeyPathIDsIndirect(_ text: String, imported: Set<String>, slots: inout [String: String]) -> String {
+        guard let (start, end) = initializer(of: text) else { return text }
+        var fields = topLevelFields(String(text[start..<end]))
+        let prefix = "i32 trunc (i64 sub (i64 ptrtoint (ptr ", tail = " to i64), i64 ptrtoint (ptr "
+        var changed = false
+        for index in fields.indices.dropFirst() where fields[index].hasPrefix(prefix) {
+            let operand = fields[index].dropFirst(prefix.count)
+            // IR prints an i32 as a signed number.
+            guard let close = operand.range(of: tail), fields[index - 1].hasPrefix("i32 "),
+                  let value = Int64(fields[index - 1].dropFirst("i32 ".count)) else { continue }
+            let header = UInt32(truncatingIfNeeded: value)
+            guard (header >> 24) & 0x7F == 2, header & 0xF == 0 else { continue }
+            let target = String(operand[..<close.lowerBound])
+            let bytes = Array(target.utf8)
+            let at = target.hasPrefix("@") ? 0 : IRModule.offset(of: Array(", ptr @".utf8), in: bytes).map { $0 + 6 }
+            guard let at, let (base, _) = IRModule.scanName(bytes, from: at), imported.contains(base) else { continue }
+            let slot = slots[target] ?? "got.keypath.\(slots.count)"
+            slots[target] = slot
+            fields[index] = prefix + IRModule.quoted(slot) + operand[close.lowerBound...]
+            fields[index - 1] = "i32 \(Int32(bitPattern: header | 2))"
+            changed = true
+        }
+        guard changed else { return text }
+        return String(text[..<start]) + fields.joined(separator: ", ") + String(text[end...])
+    }
+
+    /// The text inside the braces of a global's packed struct value, the second `<{ … }>`
+    /// of its line: the first is its type.
+    private static func initializer(of text: String) -> (String.Index, String.Index)? {
+        var depth = 0, braces = 0, start: String.Index?, quoted = false
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "\"" { quoted.toggle() }
+            if !quoted, character == "{" {
+                depth += 1
+                if depth == 1 {
+                    braces += 1
+                    if braces == 2 { start = text.index(after: index) }
+                }
+            } else if !quoted, character == "}" {
+                depth -= 1
+                if depth == 0, braces == 2, let start { return (start, index) }
+            }
+            index = text.index(after: index)
+        }
+        return nil
+    }
+
+    /// `a, b (c, d), e` as `a`, `b (c, d)` and `e`: commas inside brackets and quotes are
+    /// not separators.
+    private static func topLevelFields(_ text: String) -> [String] {
+        var fields: [String] = [], current = "", depth = 0, quoted = false
+        for character in text {
+            if character == "\"" { quoted.toggle() }
+            if !quoted {
+                if "({[".contains(character) { depth += 1 }
+                if ")}]".contains(character) { depth -= 1 }
+                if character == ",", depth == 0 {
+                    fields.append(current.trimmingCharacters(in: .whitespaces))
+                    current = ""
+                    continue
+                }
+            }
+            current.append(character)
+        }
+        let last = current.trimmingCharacters(in: .whitespaces)
+        if !last.isEmpty { fields.append(last) }
+        return fields
     }
 }
