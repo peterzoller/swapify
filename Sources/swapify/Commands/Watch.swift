@@ -43,7 +43,8 @@ extension Swapify {
                 }
                 // JSON: one report per line.
                 print(output.json ? String(decoding: try encoder.encode(report), as: UTF8.self)
-                      : report.status == .live ? report.headline : report.summary)
+                      : report.status == .live ? report.headline + (report.log.map { "\n" + $0.lines.map { "  " + $0 }.joined(separator: "\n") } ?? "")
+                      : report.summary)
                 fflush(stdout)
             }
         }

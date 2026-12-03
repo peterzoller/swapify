@@ -229,6 +229,11 @@ static void *listenLoop(void *unused) {
 }
 
 __attribute__((constructor)) static void start(void) {
+    // The app's output goes to a file or a pipe, which C buffers in blocks: a `print`
+    // would reach the console log only when the buffer fills. A line at a time, as in a
+    // terminal, so the CLI can show each line after the reload or eval that printed it.
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    SWPCrashStart();
     SWPPatcherStart();
     pthread_t thread;
     pthread_create(&thread, NULL, listenLoop, NULL);

@@ -65,7 +65,8 @@ public struct Simulator: Sendable {
             simctl(["launch", "--terminate-running-process", "--stdout=\(console.path)",
                     "--stderr=\(console.path)", udid, bundleID]),
             environment: ["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES": agent.path,
-                          "SIMCTL_CHILD_SWAPIFY_PORT": String(port), "SIMCTL_CHILD_SWAPIFY_TOKEN": token]), "launch")
+                          "SIMCTL_CHILD_SWAPIFY_PORT": String(port), "SIMCTL_CHILD_SWAPIFY_TOKEN": token,
+                          "SIMCTL_CHILD_OS_ACTIVITY_DT_MODE": "YES"]), "launch")
     }
 
     /// A full-screen capture, including the status bar and system alerts.

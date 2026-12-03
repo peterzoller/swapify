@@ -14,7 +14,12 @@ public struct Reloader: Sendable {
     /// changed set: the warm-up reload of an unchanged file.
     public func reload(files: [String], snapshot: Bool = true, markChanged: Bool = true) throws -> ReloadReport {
         // One reload at a time: a hook and `swapify watch` can both see the same save.
-        try workspace.locked(timeout: 60) { try reloadLocked(files: files, snapshot: snapshot, markChanged: markChanged) }
+        try workspace.locked(timeout: 60) {
+            var report = try reloadLocked(files: files, snapshot: snapshot, markChanged: markChanged)
+            // The warm-up reload of a launch leaves the launch's lines to the first result.
+            if markChanged { report.log = ConsoleLog(workspace: workspace).unread() }
+            return report
+        }
     }
 
     private func reloadLocked(files: [String], snapshot: Bool, markChanged: Bool) throws -> ReloadReport {

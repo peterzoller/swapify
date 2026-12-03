@@ -30,6 +30,9 @@ typedef UIColor SWPColor;
 
 double SWPNowMs(void);
 
+// Crash.m: writes the signal and the stack of a crash to standard error, for the CLI.
+void SWPCrashStart(void);
+
 // Patch/Images.m: symbol tables of loaded Mach-O images.
 typedef struct {
     const char *name;

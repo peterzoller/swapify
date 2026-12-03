@@ -96,7 +96,8 @@ struct DeviceLaunch: LaunchPlatform {
         var phone = Session.Launch.OnDevice(udid: device.udid, name: device.name, signingIdentity: identity)
         phone.consolePID = try device.launch(
             bundleID: bundleID,
-            environment: ["DYLD_INSERT_LIBRARIES": agent, "SWAPIFY_PORT": String(port), "SWAPIFY_TOKEN": token],
+            environment: ["DYLD_INSERT_LIBRARIES": agent, "SWAPIFY_PORT": String(port), "SWAPIFY_TOKEN": token,
+                          "OS_ACTIVITY_DT_MODE": "YES"],
             console: console)
         phone.host = try device.tunnelAddress()
         return .device(phone)
@@ -133,6 +134,7 @@ struct MacLaunch: LaunchPlatform {
         try? FileManager.default.removeItem(at: console)
         let open = try Shell.run(["/usr/bin/open", "-n", "--env", "DYLD_INSERT_LIBRARIES=\(agent.path)",
                                   "--env", "SWAPIFY_PORT=\(port)", "--env", "SWAPIFY_TOKEN=\(token)",
+                                  "--env", "OS_ACTIVITY_DT_MODE=YES",
                                   "--stdout", console.path, "--stderr", console.path, app.path])
         guard open.succeeded else { throw SwapifyError("Launching \(app.path) failed:\n\(open.output)") }
         return .mac

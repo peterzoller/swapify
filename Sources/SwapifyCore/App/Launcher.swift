@@ -125,7 +125,10 @@ public struct Launcher: Sendable {
             // A plain connection: the device checks of Agent(launch:) cost a second per try.
             let ping = try waitForApp(Agent(port: port, host: launch.device?.host, token: token), bundleID: bundleID,
                                       seconds: platform.patience.seconds, pause: platform.patience.pause,
-                                      check: { try platform.checkStarting(in: place, port: port, console: console) },
+                                      check: {
+                                          try platform.checkStarting(in: place, port: port, console: console)
+                                          if let crash = ConsoleLog(workspace: workspace).crashReport() { throw SwapifyError(crash) }
+                                      },
                                       timedOut: { platform.timedOut(console: console) })
             var report: LaunchReport
             switch place {

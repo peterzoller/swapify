@@ -46,7 +46,7 @@ import Testing
     @Test func toolsListHasTheReloadLoop() throws {
         let reply = try #require(server.handle(request("tools/list", params: ["_meta": modern])))
         let tools = try #require((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.compactMap { $0["name"] as? String } == ["reload", "ui", "tap", "screenshot", "run", "status"])
+        #expect(tools.compactMap { $0["name"] as? String } == ["reload", "ui", "tap", "screenshot", "run", "log", "status"])
     }
 
     @Test func notificationsGetNoReply() {

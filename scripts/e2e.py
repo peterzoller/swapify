@@ -243,6 +243,19 @@ try:
     edit(list_view, "    let model: TaskModel\n", "    let model: TaskModel\n    let extra = 1\n")
     result = cli("reload", list_view)
     check("app type's stored properties still need a rebuild", result["status"] == "needsRebuild", result)
+    edit(list_view, "    let model: TaskModel\n    let extra = 1\n", "    let model: TaskModel\n")
+
+    # What the reloaded code prints is in the result: once, with its count.
+    edit(list_view, "    var body: some View {\n", '    var body: some View {\n        let _ = print("e2e body")\n')
+    result = cli("reload", list_view)
+    log = (result.get("log") or {}).get("lines", [])
+    check("the result has the app's log", result["status"] == "live" and any(line.startswith("e2e body") for line in log),
+          result.get("log"))
+    # The last check, because the app crashes: the error says how, and in which function.
+    edit(list_view, '        let _ = print("e2e body")\n', '        let _ = print("e2e body")\n        let _ = [Int]()[1]\n')
+    result = cli("reload", list_view)
+    crash = " ".join(result.get("errors", []))
+    check("a crash says what and where", "Fatal error: Index out of range" in crash and "TaskListView.body.getter" in crash, result)
 finally:
     for path, text in originals.items():
         open(path, "w").write(text)

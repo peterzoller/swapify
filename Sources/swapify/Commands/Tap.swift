@@ -19,6 +19,8 @@ extension Swapify {
                 throw ValidationError(refused.description)
             }
             print("\(Terminal.green("✓ tapped")) \(tapped?.label ?? label)")
+            Thread.sleep(forTimeInterval: 0.3)  // what the tap makes the app write
+            Terminal.display(ConsoleLog(workspace: workspace).unread())
         }
     }
 }

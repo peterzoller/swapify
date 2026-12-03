@@ -48,6 +48,14 @@ enum Terminal {
             print("\(red("✗ not applied")) \(bold(names))")
             report.errors.forEach { print("  \($0)") }
         }
+        display(report.log)
+    }
+
+    /// The app's log lines since the last result, if it wrote any.
+    static func display(_ log: ConsoleLog.Lines?) {
+        guard let log else { return }
+        print("  " + dim(log.skipped > 0 ? "log, the last \(log.lines.count) of \(log.lines.count + log.skipped) lines" : "log"))
+        log.lines.forEach { print("    \($0)") }
     }
 
     static func display(_ change: Setup.Change, note: String = "") {

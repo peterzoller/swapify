@@ -12,7 +12,7 @@ struct Swapify: ParsableCommand {
             After that, `swapify reload <File.swift>` makes an edit live in about a second.
             """,
         version: SwapifyInfo.version,
-        subcommands: [Init.self, Run.self, Reload.self, Watch.self, Listen.self, UI.self, Tap.self, Screenshot.self,
+        subcommands: [Init.self, Run.self, Reload.self, Watch.self, Listen.self, UI.self, Tap.self, Screenshot.self, Log.self,
                       Doctor.self, MCP.self, Hook.self]
     )
 }

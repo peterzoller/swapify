@@ -12,6 +12,16 @@ import Testing
         #expect(report.summary == "swapify: View.swift is live in the running app (generation 3, 512 ms). Screenshot: /s.png. Visible text: Today | 3 left")
     }
 
+    @Test func theAppsLogFollowsTheSummary() {
+        var report = ReloadReport(status: .live, files: ["/p/View.swift"])
+        report.timings.total = 512
+        report.log = ConsoleLog.Lines(lines: ["body (×3)", "saved"], skipped: 0)
+        #expect(report.summary.hasSuffix("(generation 0, 512 ms).\nThe app's log since the last result:\nbody (×3)\nsaved"))
+        report.log?.skipped = 5
+        #expect(report.summary.hasSuffix("(generation 0, 512 ms).\nThe app's log since the last result, the last 2 of 7 lines:\nbody (×3)\nsaved"))
+        #expect(report.headline == "swapify: View.swift live in 512 ms")
+    }
+
     @Test func rebuildSummaryNamesTheTypeAndReason() {
         var report = ReloadReport(status: .needsRebuild, files: ["/p/Model.swift"])
         report.changedType = "TaskItem"

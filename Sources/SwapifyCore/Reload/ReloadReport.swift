@@ -44,6 +44,8 @@ public struct ReloadReport: Codable, Sendable {
     /// live beside each object until the next build, because the objects keep the layout
     /// they were made with (SideFields).
     public var sideFields: [String]?
+    /// The app's log lines since the last result.
+    public var log: ConsoleLog.Lines?
 
     public init(status: Status, files: [String]) {
         self.status = status
@@ -66,26 +68,36 @@ public struct ReloadReport: Codable, Sendable {
 
     /// Short, factual text for a coding agent.
     public var summary: String {
+        var text: String
         switch status {
         case .live:
-            var text = "swapify: \(names) is live in the running app (generation \(generation ?? 0), \(timings.total) ms)."
+            text = "swapify: \(names) is live in the running app (generation \(generation ?? 0), \(timings.total) ms)."
             if let sideFields {
                 text += " \(sideFields.joined(separator: ", ")) live\(sideFields.count == 1 ? "s" : "") beside existing objects until the next build."
             }
             if let screenshot { text += " Screenshot: \(screenshot)." }
             if let visibleText { text += " Visible text: " + visibleText.prefix(40).joined(separator: " | ") }
-            return text
         case .compileError:
-            return "swapify: \(names) does not compile, so the app still runs the previous code.\n"
+            text = "swapify: \(names) does not compile, so the app still runs the previous code.\n"
                 + errors.joined(separator: "\n")
         case .needsRebuild:
             // With a type, the layout guard refused. Without one, `reason` is the whole story.
             let why = changedType.map { "The layout of \($0) changed" + (reason.map { " (\($0))" } ?? "") + ", which a reload cannot patch." }
                 ?? reason.map { $0.hasSuffix(".") ? $0 : $0 + "." } ?? "A reload cannot patch this edit."
-            return "swapify: \(names) was not applied. \(why) The app still runs the previous code. "
+            text = "swapify: \(names) was not applied. \(why) The app still runs the previous code. "
                 + "Run `\(rebuildCommand ?? "swapify run")` to rebuild."
         case .failed:
-            return "swapify: \(names) was not applied. " + errors.joined(separator: " ")
+            text = "swapify: \(names) was not applied. " + errors.joined(separator: " ")
         }
+        if let log { text += "\n" + log.text }
+        return text
+    }
+}
+
+extension ConsoleLog.Lines {
+    /// The lines under a heading, for a coding agent.
+    public var text: String {
+        "The app's log since the last result" + (skipped > 0 ? ", the last \(lines.count) of \(lines.count + skipped) lines:" : ":")
+            + "\n" + lines.joined(separator: "\n")
     }
 }

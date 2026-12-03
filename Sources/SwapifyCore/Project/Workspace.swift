@@ -88,9 +88,12 @@ public struct Workspace: Sendable {
     }
 
     /// After a launch, no patch is loaded: removes every patch, and the screenshots that
-    /// reloads took. Screenshots that a person or an agent asked for stay.
+    /// reloads took. Screenshots that a person or an agent asked for stay. The console log
+    /// starts again too, so what it says is about this launch.
     func removeReloadFiles() {
         try? FileManager.default.removeItem(at: patches)
+        try? FileManager.default.removeItem(at: consoleLog)
+        try? FileManager.default.removeItem(at: ConsoleLog(workspace: self).shownFile)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: screens.path)) ?? [] where name.hasPrefix("reload-") {
             try? FileManager.default.removeItem(at: screens.appendingPathComponent(name))
         }

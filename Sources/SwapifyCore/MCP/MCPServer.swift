@@ -126,6 +126,7 @@ public final class MCPServer {
                            "description": "Where to run: the iOS simulator, the connected iPhone, or this Mac for a macOS app."],
                 "udid": ["type": "string", "description": "The simulator's UDID, or the iPhone's name or UDID when several are connected."],
             ]),
+        tool("log", "The app's log since the last result: its print, Logger and NSLog lines. Reload and tap results have it too."),
         tool("status", "Check Xcode, the project, the build, the simulator or iPhone, and the running app."),
     ] }
 
@@ -167,7 +168,10 @@ public final class MCPServer {
                 let tapped = try control.tap(label)
                 Thread.sleep(forTimeInterval: 0.3)
                 return ["content": [text("Tapped \"\(tapped?.label ?? label)\". Visible text: "
-                                         + (try control.visibleText()).joined(separator: " | "))]]
+                                         + (try control.visibleText()).joined(separator: " | ")
+                                         + (ConsoleLog(workspace: workspace).unread().map { "\n" + $0.text } ?? ""))]]
+            case "log":
+                return ["content": [text(ConsoleLog(workspace: workspace).unread(limit: 200)?.text ?? "The app wrote nothing since the last result.")]]
             case "screenshot":
                 let full = arguments["full"] as? Bool == true
                 let path = try control.screenshot(full: full, named: "\(full ? "screen" : "app")-\(Int(Date().timeIntervalSince1970))")

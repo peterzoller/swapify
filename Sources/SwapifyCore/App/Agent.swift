@@ -284,7 +284,20 @@ public struct Agent: Sendable {
     }
 
     /// Sends one command line, then `payload` as raw bytes, and returns the reply line.
+    /// An app that does not answer may have crashed: then the error says how, from the
+    /// app's console log. Point and ask's polling, every second while the app is gone,
+    /// does not read the log.
     func sendRaw(_ command: String, payload: Data = Data()) throws -> String {
+        do {
+            return try sendOnce(command, payload: payload)
+        } catch {
+            guard !command.hasPrefix("point-"), let workspace, let crash = ConsoleLog(workspace: workspace).crashReport()
+            else { throw error }
+            throw SwapifyError(crash)
+        }
+    }
+
+    private func sendOnce(_ command: String, payload: Data) throws -> String {
         guard let device else { return try exchange(command, payload: payload) }
         do {
             return try exchange(command, payload: payload)
