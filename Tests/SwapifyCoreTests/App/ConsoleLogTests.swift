@@ -31,13 +31,38 @@ import Testing
         #expect(ConsoleLog.clean(text) == ["[list] list drawn", "from NSLog", "saved 3 items"])
     }
 
+    /// A device's console: CR LF line ends, devicectl's own lines, and the error that the
+    /// agent's turning accessibility on causes.
+    @Test func aDevicesConsoleHasLinesAndNoNoise() {
+        let text = [
+            "[swapify] listening on [::]:61499", "Launched application with dev.app bundle identifier.",
+            "Waiting for the application to terminate…",
+            "2026-12-04 01:46:42.122048+0400 Showcase[10611:2271779] [User Defaults] Couldn't write values for keys (",
+            "    ApplicationAccessibilityEnabled",
+            ") in CFPrefsPlistSource<0x106060f00> (Domain: com.apple.Accessibility, User: kCFPreferencesCurrentUser)",
+            "2026-12-04 01:46:43.1+0400 Showcase[10611:2271779] [User Defaults] Couldn't write values for keys (",
+            "    lastOpened",
+            ") in CFPrefsPlistSource<0x106060f00> (Domain: dev.app, User: kCFPreferencesCurrentUser)",
+            "objc[10611]: Class SBRootFolderViewAccessibility is implemented in both /System/Library/AccessibilityBundles/A and B.",
+            "body", "body", "2026-12-04 01:46:49.887071+0400 Showcase[10611:2271779] [phone] drawn",
+        ].joined(separator: "\r\n") + "\r\n"
+        #expect(ConsoleLog.clean(text) == [
+            "[User Defaults] Couldn't write values for keys (", "    lastOpened",
+            ") in CFPrefsPlistSource<0x106060f00> (Domain: dev.app, User: kCFPreferencesCurrentUser)",
+            "body (×2)", "[phone] drawn",
+        ])
+        #expect(ConsoleLog.crash(in: "Showcase/A.swift:3: Fatal error: x\r\n[swapify] crash: SIGTRAP\r\n[swapify] frame 0x10 0x1 - /a b/App\r\n")
+                == ConsoleLog.Crash(signal: "SIGTRAP", message: "Showcase/A.swift:3: Fatal error: x",
+                                    frames: [ConsoleLog.Frame(address: 0x10, base: 0x1, symbol: nil, image: "/a b/App")]))
+    }
+
     /// A view's body can run once for each of its hosting views in one reload.
     @Test func aLineComesOnceWhereItFirstCameWithItsCount() {
         let text = (1...3).map { _ in "body\n2026-12-03 17:44:37.99+0400 App[1:2] [list] drawn\n" }.joined() + "done\n"
         #expect(ConsoleLog.clean(text) == ["body (×3)", "[list] drawn (×3)", "done"])
     }
 
-    /// Swift writes a fatal error to standard error, and its `Logger` copy follows.
+    /// Swift writes a fatal error to standard error, and its `Logger` copy too.
     @Test func theLoggerCopyOfTheLineBeforeIsLeftOut() {
         let text = """
             Swift/ContiguousArrayBuffer.swift:695: Fatal error: Index out of range
@@ -45,6 +70,9 @@ import Testing
 
             """
         #expect(ConsoleLog.clean(text) == ["Swift/ContiguousArrayBuffer.swift:695: Fatal error: Index out of range"])
+        // A device's console can give the copy first.
+        let copyFirst = text.split(separator: "\n").reversed().joined(separator: "\n")
+        #expect(ConsoleLog.clean(copyFirst) == ["Swift/ContiguousArrayBuffer.swift:695: Fatal error: Index out of range"])
     }
 
     @Test func eachLineIsShownOnceAndALineInProgressWaits() throws {

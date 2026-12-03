@@ -43,27 +43,53 @@ public struct ConsoleLog: Sendable {
         return Lines(lines: Array(lines.suffix(limit)), skipped: max(0, lines.count - limit))
     }
 
-    /// The lines of `text` for a person or an agent: without swapify's own lines and the
-    /// loader warnings that turning accessibility on causes, without the date and the
-    /// process that `Logger` and `NSLog` put before a line, and each line once, where it
-    /// first came, with its count: a view's body can run many times in one reload. A
-    /// `Logger` copy of the line just before it, such as Swift's fatal error, is left out.
+    /// The lines of `text` for a person or an agent: without swapify's own lines, the
+    /// device console's, and what turning accessibility on makes the system write, without
+    /// the date and the process that `Logger` and `NSLog` put before a line, and each line
+    /// once, where it first came, with its count: a view's body can run many times in one
+    /// reload. A line that came both as itself and as its `Logger` copy, as Swift's fatal
+    /// error does, in either order, counts once.
     static func clean(_ text: String) -> [String] {
-        var lines: [(text: Substring, count: Int)] = [], index: [Substring: Int] = [:]
-        var previous: Substring?
-        for raw in text.split(separator: "\n") {
+        var lines: [(text: Substring, written: Int, copied: Int)] = [], index: [Substring: Int] = [:]
+        for raw in Self.withoutAccessibilityPreferences(Self.lines(of: text)) {
             guard !raw.hasPrefix("[swapify] "), !(raw.hasPrefix("objc[") && raw.contains("AccessibilityBundles")),
+                  !raw.hasPrefix("Launched application with "), !raw.hasPrefix("Waiting for the application to terminate"),
                   !raw.allSatisfy(\.isWhitespace) else { continue }
             let prefix = raw.prefixMatch(of: #/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+(?:[+-]\d{4})? .+?\[\d+:[0-9a-fx]+\] /#)
             let line = prefix.map { raw[$0.range.upperBound...] } ?? raw
-            defer { previous = prefix == nil ? line : nil }
-            if prefix != nil, line == previous { continue }
-            if let at = index[line] { lines[at].count += 1 } else {
-                index[line] = lines.count
-                lines.append((line, 1))
+            let at = index[line] ?? lines.count
+            if at == lines.count {
+                index[line] = at
+                lines.append((line, 0, 0))
             }
+            if prefix == nil { lines[at].written += 1 } else { lines[at].copied += 1 }
         }
-        return lines.map { $0.count == 1 ? String($0.text) : "\($0.text) (×\($0.count))" }
+        return lines.map { line in
+            let count = max(line.written, line.copied)
+            return count == 1 ? String(line.text) : "\(line.text) (×\(count))"
+        }
+    }
+
+    /// The lines of `text`. A device's console ends them with CR LF, which is one Character.
+    static func lines(of text: String) -> [Substring] {
+        text.split(whereSeparator: \.isNewline)
+    }
+
+    /// `lines` without the error, three lines long, that a device writes when the agent
+    /// turns accessibility on: the app may not write the preferences of com.apple.Accessibility.
+    static func withoutAccessibilityPreferences(_ lines: [Substring]) -> [Substring] {
+        var kept: [Substring] = [], index = 0
+        while index < lines.count {
+            if lines[index].hasSuffix("Couldn't write values for keys ("),
+               let end = lines[index...].prefix(8).firstIndex(where: { $0.hasPrefix(")") }),
+               lines[end].contains("Domain: com.apple.Accessibility") {
+                index = end + 1
+                continue
+            }
+            kept.append(lines[index])
+            index += 1
+        }
+        return kept
     }
 
     // MARK: Crashes
@@ -100,7 +126,7 @@ public struct ConsoleLog: Sendable {
     /// The last crash in `text`: the agent's lines for it, and the fatal error or uncaught
     /// exception before them. Nil if there is neither.
     static func crash(in text: String) -> Crash? {
-        let lines = text.split(separator: "\n")
+        let lines = Self.lines(of: text)
         let marker = lines.lastIndex { $0.hasPrefix("[swapify] crash: ") }
         var crash = Crash(signal: marker.map { String(lines[$0].dropFirst("[swapify] crash: ".count)) }, message: nil, frames: [])
         if let marker {
