@@ -154,29 +154,38 @@ try:
     result = cli("reload", model)
     tapped = tap("Write the agent")
     buttons = [label for label in labels() if label in ("Write the agent", "Patch chain roots", "Refresh SwiftUI")]
-    check("model behavior change runs", result["status"] == "live" and tapped and buttons[-1] == "Write the agent",
+    check("model behavior change runs", result["status"] == "live" and tapped and buttons[-1:] == ["Write the agent"],
           {"reload": result, "buttons": buttons})
     # The view's file changed before, but only its function bodies: this patch does not need it.
     check("a patch compiles only the files it needs", result.get("compiled") == [model], result.get("compiled"))
     shown = labels()
     check("patched code counts in the app's static", "3 toggles" in shown, shown)
 
-    # A stored property added to the model, a class the app was built with: the existing
-    # TaskModel object keeps its layout and the new property lives beside it.
-    edit(model, "    ]\n", "    ]\n    var taps = 0\n")
-    edit(model, "        items[index].done.toggle()\n", "        items[index].done.toggle()\n        taps += 1\n")
-    edit(list_view, 'Section("\\(model.items.filter(\\.done).count) of \\(model.items.count) done")',
-         'Section("\\(model.taps) taps")')
-    result = cli("reload", model, list_view)
-    check("new stored property of a class is live", result["status"] == "live" and result.get("sideFields") == ["TaskModel.taps"]
-          and any(label.upper() == "0 TAPS" for label in result.get("visibleText", [])), result)
-    tapped = tap("Refresh SwiftUI")
-    shown = labels()
-    tapped = tap("Refresh SwiftUI") and tapped  # undone, so the checks below see two open tasks
-    shown_again = labels()
-    check("the new property changes and the view follows",
-          tapped and any(label.upper() == "1 TAPS" for label in shown) and any(label.upper() == "2 TAPS" for label in shown_again),
-          {"tapped": tapped, "ui": shown, "ui after the second tap": shown_again})
+    if "--device" in sys.argv:
+        # On an iPhone a new stored property needs a rebuild (README, "What reloads"). The
+        # model goes back to its text, so the checks below see the app as it is.
+        live_model = open(model).read()
+        edit(model, "    ]\n", "    ]\n    var taps = 0\n")
+        result = cli("reload", model)
+        check("a new stored property needs a rebuild on an iPhone", result["status"] == "needsRebuild", result)
+        open(model, "w").write(live_model)
+    else:
+        # A stored property added to the model, a class the app was built with: the existing
+        # TaskModel object keeps its layout and the new property lives beside it.
+        edit(model, "    ]\n", "    ]\n    var taps = 0\n")
+        edit(model, "        items[index].done.toggle()\n", "        items[index].done.toggle()\n        taps += 1\n")
+        edit(list_view, 'Section("\\(model.items.filter(\\.done).count) of \\(model.items.count) done")',
+             'Section("\\(model.taps) taps")')
+        result = cli("reload", model, list_view)
+        check("new stored property of a class is live", result["status"] == "live" and result.get("sideFields") == ["TaskModel.taps"]
+              and any(label.upper() == "0 TAPS" for label in result.get("visibleText", [])), result)
+        tapped = tap("Refresh SwiftUI")
+        shown = labels()
+        tapped = tap("Refresh SwiftUI") and tapped  # undone, so the checks below see two open tasks
+        shown_again = labels()
+        check("the new property changes and the view follows",
+              tapped and any(label.upper() == "1 TAPS" for label in shown) and any(label.upper() == "2 TAPS" for label in shown_again),
+              {"tapped": tapped, "ui": shown, "ui after the second tap": shown_again})
 
     edit(list_view, '            .navigationTitle("Inbox")\n',
          '            .navigationTitle("Inbox")\n'
