@@ -25,6 +25,9 @@ import Testing
             objc[14234]: Class UIAccessibilityLoaderWebShared is implemented in both /Runtime/System/Library/AccessibilityBundles/WebCore.axbundle/WebCore and another one.
             2026-12-03 17:44:37.992328+0400 My App[15600:21956903] [list] list drawn
             2026-12-03 17:43:49.571 Showcase[14234:21950534] from NSLog
+            IOSurfaceClientSetSurfaceNotify failed e00002c7
+            2026-12-04 02:12:01.1+0400 Activity[1:2] [General] Failed to send CA Event for app launch measurements for ca_event_type: 0
+            2026-12-04 02:12:01.2+0400 Activity[1:2] [XPCErrors] non-launching port is incompatible with service identifier "com.apple.PointerUI.pointeruid.default-service"
             saved 3 items
 
             """

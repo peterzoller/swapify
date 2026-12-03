@@ -44,7 +44,8 @@ public struct ConsoleLog: Sendable {
     }
 
     /// The lines of `text` for a person or an agent: without swapify's own lines, the
-    /// device console's, and what turning accessibility on makes the system write, without
+    /// device console's, the system's lines of every launch, and what turning accessibility
+    /// on makes the system write, without
     /// the date and the process that `Logger` and `NSLog` put before a line, and each line
     /// once, where it first came, with its count: a view's body can run many times in one
     /// reload. A line that came both as itself and as its `Logger` copy, as Swift's fatal
@@ -54,7 +55,7 @@ public struct ConsoleLog: Sendable {
         for raw in Self.withoutAccessibilityPreferences(Self.lines(of: text)) {
             guard !raw.hasPrefix("[swapify] "), !(raw.hasPrefix("objc[") && raw.contains("AccessibilityBundles")),
                   !raw.hasPrefix("Launched application with "), !raw.hasPrefix("Waiting for the application to terminate"),
-                  !raw.allSatisfy(\.isWhitespace) else { continue }
+                  !launchNoise.contains(where: raw.contains), !raw.allSatisfy(\.isWhitespace) else { continue }
             let prefix = raw.prefixMatch(of: #/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+(?:[+-]\d{4})? .+?\[\d+:[0-9a-fx]+\] /#)
             let line = prefix.map { raw[$0.range.upperBound...] } ?? raw
             let at = index[line] ?? lines.count
@@ -69,6 +70,10 @@ public struct ConsoleLog: Sendable {
             return count == 1 ? String(line.text) : "\(line.text) (×\(count))"
         }
     }
+
+    /// What the system writes in every app at launch, in the simulator and on a device.
+    static let launchNoise = ["IOSurfaceClientSetSurfaceNotify failed", "Failed to send CA Event for app launch measurements",
+                              #"non-launching port is incompatible with service identifier "com.apple.PointerUI"#]
 
     /// The lines of `text`. A device's console ends them with CR LF, which is one Character.
     static func lines(of text: String) -> [Substring] {
