@@ -9,6 +9,11 @@
 - When the app crashes, the next command says how and where: Swift's fatal error or the uncaught exception, and the function, file and line of the app's code. Code that a reload replaced has no line, only its function and file. A crash while the app starts is reported the same way.
 - A live reload that changes nothing on screen says so: what the edit changed is not on that screen, or shows only after an action. Before, such a reload looked like any other success.
 
+### Fixed
+
+- On an iPhone, a reload of a file with an `@Observable` class failed to link: `fixup error (kind=diff32) at 'l_keypath'`. A key path to the class's property pointed into the class's descriptor, which a device patch takes from the app. It now goes through a pointer to the app's descriptor, so the key path also equals the app's, and the view keeps observing the model.
+- On an iPhone, the app's log arrived as one long line: the device's console ends lines with CR LF.
+
 ### Changed
 
 - The agent protocol is version 4, for `call`. An app launched by an earlier swapify needs `swapify run` again.
