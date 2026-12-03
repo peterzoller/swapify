@@ -52,7 +52,13 @@ Screenshot: .swapify/screens/reload-2.png. Visible text: Today | 0 of 4 done | R
 
 If the file does not compile, the agent gets the compiler errors, and the app keeps running the last code that compiled. If an edit changes the memory layout of a type the app was built with, the agent is told to run `swapify run` again, and nothing is loaded.
 
-Other agents use the MCP server, which has the same steps as tools: `reload`, `ui`, `tap`, `screenshot`, `run` and `status`.
+The result also has what the app wrote since the last result, with `print`, `Logger` or `NSLog`, and it says when the reload changed nothing on screen. If the app crashed, the next command says how and where:
+
+```text
+The app crashed: Fatal error: Index out of range, in TaskModel.toggle(_:), TaskModel.swift:21. Run `swapify run` to start it again.
+```
+
+Other agents use the MCP server, which has the same steps as tools: `reload`, `ui`, `tap`, `eval`, `log`, `screenshot`, `run` and `status`.
 
 ```sh
 codex mcp add swapify -- swapify mcp
@@ -68,6 +74,18 @@ swapify: TodayView.swift live in 698 ms
 ```
 
 A save that does not change the text does nothing. Ctrl-C stops the watch.
+
+## Run code in the app
+
+`swapify eval` runs Swift inside the running app, once, on the main thread, and prints its value. The code compiles as a file of the app's module, so it can use the module's internal types and functions. No debugger is attached, in the simulator, on an iPhone or on the Mac.
+
+```sh
+swapify eval 'instances(of: TaskModel.self).first?.items.count'
+swapify eval 'instances(of: TaskModel.self)[0].items.append(TaskItem(title: "Buy milk"))'
+swapify eval 'UIApplication.shared.open(URL(string: "myapp://settings")!)'
+```
+
+An expression prints its value, and statements end with `return` to give one. `instances(of: T.self)` gives the live objects of a class, found in the app's memory, such as a model that only a SwiftUI view's state holds. When the code changes the screen, the result has a screenshot and the visible text. A coding agent uses it to read the app's state, to set up the state it needs, or to open the screen it changed without tapping its way there. `--in <file>` runs the code in that file's module, such as a Swift package's. `private` members are out of its reach.
 
 ## Point and ask
 
@@ -115,11 +133,13 @@ After either `run`, the other commands work the same way:
 swapify reload MyApp/Views/HomeView.swift
 swapify ui                 # every visible element, top to bottom, with traits and frames
 swapify tap "Run"          # taps the element with that accessibility label or identifier
+swapify eval 'model.count' # runs Swift in the app and prints its value
+swapify log                # what the app wrote since the last result
 swapify screenshot         # the app at 1x; --full for the whole screen
 swapify doctor             # checks the Mac, Xcode, the project, the build, the simulator or iPhone, and the app
 ```
 
-`run`, `reload`, `watch`, `ui` and `doctor` accept `--json`.
+`run`, `reload`, `watch`, `ui`, `eval` and `doctor` accept `--json`.
 
 ## What reloads
 

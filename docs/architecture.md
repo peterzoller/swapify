@@ -157,6 +157,7 @@ The agent also posts `SwapifyDidReload` with the generation in `userInfo`, and `
 After a reload the CLI asks the agent for two things:
 
 - **Snapshot.** The agent renders the foreground windows with `drawViewHierarchyInRect:afterScreenUpdates:YES` at 1x. This applies pending updates first, so no delay is needed after the refresh. It takes about 46 ms and gives a 402 × 874 PNG, about 480 image tokens for a model.
+- **Changed or not.** While the patch compiles, the CLI takes a screenshot on a second connection, and loads the patch only once it has it: the agent serves one connection at a time. The reload's own screenshot is then compared with it by SHA-256, because the agent renders the same pixels to the same PNG bytes. If they are equal, the result says that the screen did not change. A one-point spacing change counts as a change.
 - **Visible text.** SwiftUI builds its accessibility tree only while accessibility is on, so the agent calls `_AXSApplicationAccessibilitySetEnabled(1)` once, then walks the accessibility containers of every window. Elements are sorted by frame, because tree order can lag behind the screen. `tap` calls `accessibilityActivate` on the element whose label or identifier matches. If the element does not activate, a table or collection view cell under it is selected through its view's delegate, and a control under it gets its tap action.
 
 ## 9. Timings
@@ -262,7 +263,23 @@ The listener runs the coding agent in the project's folder with a prompt: the pe
 
 The channel gives the request to a Claude Code session that is already open, instead of to a new agent. Claude Code starts the MCP server as a channel when its command line names `server:swapify` after `--dangerously-load-development-channels` or `--channels`. The server reads that command line from its parent process, because Claude Code tells a server nothing else. As a channel, the server opens connections with `initialize` only, declares the `claude/channel` capability, and asks the app for requests on a thread of its own. It sends each request into the session as a channel message with the same prompt, and tells the app that Claude is working. Claude ends the request with the `answer` tool, which reports `done` or `failed` to the app. The server sees none of Claude's steps: the person sees them in the session, and the hook reloads each edit.
 
-## 16. Code map
+## 16. Eval
+
+`swapify eval` compiles Swift code as a new file of the app's module and runs it once. The file is the code inside a function that returns `Any`, below the imports of the module's file whose command it borrows and the code's own imports, with a `@_cdecl` entry of a name used once. The entry runs the function under `MainActor.assumeIsolated` and returns its value as text, as `dump` writes it. A single expression is the function's value. Statements without a `return` fail with "missing return", and compile once more with `return ()` at their end. The code's own lines keep their numbers in the file, so an error becomes `eval:<line>:<column>`.
+
+The file goes through the patch pipeline as a new file does (section 11), with the command of the first file of the app's module, or of `--in <file>`. Nothing of it joins the session: `ChangedSet` compiles it with the changed files it needs and saves nothing. The agent loads the patch with `load`, then runs the entry with `call` (docs/protocol.md). When the patch also brought other changed files up to date, the agent refreshes after the call, as after a reload: without it, a view whose code the patch replaced stops updating. Then the CLI compares the screen with the one before (section 8), and returns the screenshot and the visible text only if it changed.
+
+`instances(of: T.self)` in the code calls the agent's `swapify_instances` (Agent/Instances.m). It walks the app's heap as lldb's heap tools and FLEX do: each malloc zone, locked, lists its blocks in use, and a block of at least the class's instance size whose first word is the class is an object of it. The first word is the metadata pointer itself for a Swift object, and the isa under `objc_debug_isa_class_mask` for an Objective-C one. Nothing allocates while a zone is locked. A model that only SwiftUI state holds has no other way in.
+
+## 17. The app's log and crashes
+
+Each launch sends the app's standard output and standard error to a new `.swapify/console.log`: `simctl launch --stdout --stderr`, `devicectl … --console`, or `open --stdout --stderr`. The launch sets `OS_ACTIVITY_DT_MODE`, so `Logger`, `os_log` and `NSLog` lines are copied to standard error too, as under Xcode. The agent makes standard output line-buffered when it loads: to a file or a pipe, C buffers it in blocks, and a `print` would arrive only when the buffer fills.
+
+A result shows the lines written since the last result, which `.swapify/console.shown` counts in bytes. The agent's own lines are left out, and so are the loader warnings that turning accessibility on causes. The date and the process before a `Logger` or `NSLog` line go, a `Logger` copy of the line just before it goes, and each line comes once, where it first came, with its count: a view's body runs once for each of its hosting views in one reload.
+
+The agent installs a handler for SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGILL and SIGFPE, on a stack of its own for the main thread (Agent/Crash.m). It writes `[swapify] crash: <signal>` and a `[swapify] frame` line for the crashed thread's program counter and each return address up the frame records, each with its image's base, the nearest symbol and the image's path. Then it puts back the handler from before and returns: a fault runs again and crashes as it would have, and `abort` raises again. When a command finds no app to answer, the CLI reads the end of the log: Swift's fatal error or the uncaught exception, and the first frame in the app's own code, a file of the app bundle or a patch. `atos` gives the line of code from the build, which has DWARF in its object files. A patch is compiled without debug info, so its frame gets the function, and the file from the patch's IR.
+
+## 18. Code map
 
 The CLI (`Sources/swapify`) and the MCP server parse input and write output. The work is in `SwapifyCore`, in a few modules with small interfaces:
 
@@ -271,14 +288,16 @@ The CLI (`Sources/swapify`) and the MCP server parse input and write output. The
 | `AppControl` | App/AppControl.swift | What a person or a coding agent does with the app apart from a reload: where a run goes, run, launch, screenshot, elements, tap. The CLI and the MCP server both call it. |
 | `Launcher` | App/Launcher.swift | The build, and the launch, which is one sequence for every place. |
 | `LaunchPlatform` | App/LaunchPlatform.swift | What differs between the places an app runs in: the install and the start. `SimulatorLaunch`, `DeviceLaunch` and `MacLaunch` are the three. |
-| `Agent` | App/Agent.swift | The client of the in-app agent: `ping`, `load`, `refresh`, `snapshot`, `elements`, `tap`. Only this file knows the wire protocol, and whether a file goes to the app as a path or as bytes. |
+| `Agent` | App/Agent.swift | The client of the in-app agent: `ping`, `load`, `call`, `refresh`, `snapshot`, `elements`, `tap`. Only this file knows the wire protocol, and whether a file goes to the app as a path or as bytes. |
 | `Session` | Project/Session.swift | The last build (`build`) and the app that was launched last (`launch`), stored in `.swapify/session.json`. Each launch makes a new launch record. |
 | `CompileCommand` | Build/CompileCommand.swift | A file's swift-frontend command from the build, and the commands of a patch that derive from it. Only this file knows the command's flags. |
 | `Reloader` | Reload/Reloader.swift | A reload from start to report: the changed set, the compile, the library, the load. |
+| `Evaluator` | Reload/Evaluator.swift | `swapify eval`: the code's file, its patch, the call, and the report (section 16). |
+| `ConsoleLog` | App/ConsoleLog.swift | The app's log: the lines new since the last result, and the crash it ends with (section 17). |
 | `ChangedSet` | Reload/ChangedSet.swift | The files of one patch: which files it compiles, in which rounds, and what the session and the file links keep after it (section 11). |
 | `PatchCompiler` | Patch/PatchCompiler.swift | Each file to LLVM IR, with the IR of the file as it was built. |
 | `Listener` | Point/Listener.swift | `swapify listen`: takes the requests that a person makes in the app, runs a coding agent with each, and tells the app how it goes (section 15). |
 | `Channel` | Point/Channel.swift | The MCP server as a channel: sends the app's requests into a running Claude Code session, and Claude's answers back to the app (section 15). |
 | `PatchBuilder` | Patch/PatchBuilder.swift | Compiled files in, a library or a refusal out. `JumpPatch` is the route of the simulator and macOS (sections 4, 5 and 12), `DevicePatches` the route of a device (section 10). |
 
-In the agent, `Point/` is the request and the overlay of point and ask, and `Refresh/TouchedViewControllers.m` decides which view controllers a patch touches for UIKit and AppKit alike, and `Refresh/UIKitRefresh.m` and `Refresh/AppKitRefresh.m` build their views again, each in its toolkit's way.
+In the agent, `Crash.m` writes a crash's frames, `Instances.m` finds the live objects of a class for eval, `Point/` is the request and the overlay of point and ask, and `Refresh/TouchedViewControllers.m` decides which view controllers a patch touches for UIKit and AppKit alike, and `Refresh/UIKitRefresh.m` and `Refresh/AppKitRefresh.m` build their views again, each in its toolkit's way.

@@ -5,7 +5,7 @@ import Foundation
 /// project's folder. The agent's edits reach the app as any agent's do: through the
 /// Claude Code hook, the MCP server or `swapify reload`. The listener tells the app what
 /// the agent does, and reloads the files that the agent changed if nothing else did. One
-/// request at a time. See docs/architecture.md, section 16.
+/// request at a time. See docs/architecture.md, section 15.
 public struct Listener: Sendable {
     public let workspace: Workspace
     /// The agent's command. The prompt is its last argument.

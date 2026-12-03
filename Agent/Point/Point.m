@@ -8,7 +8,7 @@
 // `point-status`, which the app shows. This file is the
 // request and its state; UIKitPoint.m and AppKitPoint.m are the overlay that asks the
 // person. The overlay shows while a listener asks, and for 5 s after: until the first
-// `point-next`, an app has none of it. See docs/architecture.md, section 16.
+// `point-next`, an app has none of it. See docs/architecture.md, section 15.
 
 static double listenerSeenAt = -1e9;  // SWPNowMs of the last command from a listener
 static NSInteger lastID, currentID;   // currentID: the request in progress, or 0

@@ -49,9 +49,11 @@ The server finds the project from its working directory: the nearest `swapify.js
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `reload` | `files`: paths of the edited Swift files | Summary text, and the screenshot as an image when live |
+| `reload` | `files`: paths of the edited Swift files | Summary text with the app's log, and the screenshot as an image when live |
 | `ui` | none | One line per visible element: traits, label, value, frame |
-| `tap` | `label`: accessibility label or identifier | The visible text after the tap |
+| `tap` | `label`: accessibility label or identifier | The visible text and the app's log after the tap |
+| `eval` | `code`: Swift, an expression or statements; `file`: a file whose module the code runs in | The code's value, the app's log, and the screenshot as an image when the screen changed |
+| `log` | none | What the app wrote since the last result |
 | `screenshot` | `full`: whole simulator screen | The image and its path |
 | `run` | `target` (`simulator`, `device` or `mac`; without it, where the app ran last), `udid` | Build and launch summary |
 | `status` | none | The `swapify doctor` checks |

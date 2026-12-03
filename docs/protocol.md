@@ -4,7 +4,7 @@ The CLI and the MCP server talk to `SwapifyAgent` inside the app over TCP on `12
 
 On a device the agent listens on every interface, and the CLI connects through the CoreDevice tunnel address, an encrypted link over the cable or the network.
 
-Each connection must start with `auth`; see below. After that, each request is one line of text and each reply is one line of JSON. Every reply has `ok`, and failed replies have `error`. The current protocol version is 3. `ping` returns it, and the CLI refuses an agent with a different version.
+Each connection must start with `auth`; see below. After that, each request is one line of text and each reply is one line of JSON. Every reply has `ok`, and failed replies have `error`. The current protocol version is 4. `ping` returns it, and the CLI refuses an agent with a different version.
 
 A request is one line whatever its text: the CLI writes a backslash as `\\`, a line feed as `\n` and a carriage return as `\r`, and the agent reverses it. So a label of two lines is one `tap` command, not a `tap` and a second command.
 
@@ -25,13 +25,13 @@ The simulator and macOS agents need the token as much as the device agent does. 
 
 ```text
 ping
-{"ok":true,"protocol":3,"generation":3,"bundleID":"dev.hotreload.showcase","swiftUIRefresh":true}
+{"ok":true,"protocol":4,"generation":3,"bundleID":"dev.hotreload.showcase","swiftUIRefresh":true}
 ```
 
 `generation` counts applied patches since launch. `swiftUIRefresh` is false if the app uses SwiftUI and this iOS version lacks the SwiftUI symbols that `refresh` uses. An app without SwiftUI reports true. `device` is true on a device, and `traced` says whether a debugger is attached (`P_TRACED`):
 
 ```text
-{"ok":true,"protocol":3,"generation":0,"bundleID":"dev.swapify.habits","swiftUIRefresh":true,"device":true,"traced":false}
+{"ok":true,"protocol":4,"generation":0,"bundleID":"dev.swapify.habits","swiftUIRefresh":true,"device":true,"traced":false}
 ```
 
 ## put (device only)
@@ -78,6 +78,15 @@ On a device, a new `@objc` member of an app class also rejects the patch, becaus
 ```text
 {"ok":false,"needsRebuild":true,"reason":"Notes.ListViewController has a new @objc method or property. On a device that needs a rebuild.","error":"…"}
 ```
+
+## call
+
+```text
+call swapify_eval_1a2b3c4d
+{"ok":true,"value":"- 3\n","threw":false,"ms":2.1}
+```
+
+Runs the C function `symbol` of a patch that `load` loaded, on the main thread: `swapify eval` compiles code into such a patch, with an entry of a name it uses once. The entry returns its value as text, as `dump` writes it, and an empty `value` for code that gives nothing. If the code threw, `threw` is true and `value` is the error. A name that no loaded image has is an error.
 
 ## load-side
 

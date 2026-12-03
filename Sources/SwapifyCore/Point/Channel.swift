@@ -4,7 +4,7 @@ import Foundation
 /// channel, a server that may send messages into the session. Then the server asks the app for
 /// requests, as `swapify listen` does, and sends each one into the session, where Claude works
 /// on it as on a message that the person typed. Claude ends a request with the `answer` tool,
-/// and the app shows the answer. See docs/architecture.md, section 16.
+/// and the app shows the answer. See docs/architecture.md, section 15.
 public final class Channel: @unchecked Sendable {
     /// How Claude gives its answer, the end of each request's prompt.
     static let answer = """

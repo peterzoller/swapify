@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+### Added
+
+- `swapify eval '<code>'` and the MCP tool `eval` run Swift inside the running app, once, on the main thread, without a debugger. The code compiles as a file of the app's module, so it can read and change the app's state, open a screen, or call the app's internal functions. `instances(of: T.self)` gives the live objects of a class, such as a model that only SwiftUI state holds. The result is the code's value, the app's log, and the screen if the code changed it.
+- Each reload, tap and eval result has the app's log since the last result: its `print`, `Logger` and `NSLog` lines, each line once with its count. `swapify log` and the MCP tool `log` show it on demand.
+- When the app crashes, the next command says how and where: Swift's fatal error or the uncaught exception, and the function, file and line of the app's code. Code that a reload replaced has no line, only its function and file. A crash while the app starts is reported the same way.
+- A live reload that changes nothing on screen says so: what the edit changed is not on that screen, or shows only after an action. Before, such a reload looked like any other success.
+
+### Changed
+
+- The agent protocol is version 4, for `call`. An app launched by an earlier swapify needs `swapify run` again.
+- Each launch starts a new `.swapify/console.log`.
+
 ## 0.4.0 (2026-12-01)
 
 ### Added
