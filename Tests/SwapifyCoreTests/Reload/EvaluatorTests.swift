@@ -15,6 +15,39 @@ import Testing
         #expect(EvalSource.imports(of: "import SwiftUI\nimport TaskUI\n\nstruct A {}\n") == ["import SwiftUI", "import TaskUI"])
     }
 
+    /// Xcode's generated asset symbols import AppKit only where it can be imported. The import
+    /// without its condition does not compile for iOS.
+    @Test func importsKeepTheConditionsAroundThem() {
+        let generated = """
+            import Foundation
+            #if canImport(AppKit)
+            import AppKit
+            #endif
+            #if canImport(UIKit)
+            import UIKit
+            #endif
+
+            #if DEBUG
+            let debug = true
+            #endif
+            """
+        #expect(EvalSource.imports(of: generated) == [
+            "import Foundation", "#if canImport(AppKit)", "import AppKit", "#endif", "#if canImport(UIKit)", "import UIKit", "#endif",
+        ])
+        let nested = "#if os(iOS)\n#if DEBUG\nimport DebugUI\n#endif\nimport UIKit\n#elseif os(macOS)\nimport AppKit\n#else\nlet none = 0\n#endif"
+        #expect(EvalSource.imports(of: nested) == [
+            "#if os(iOS)", "#if DEBUG", "import DebugUI", "#endif", "import UIKit", "#elseif os(macOS)", "import AppKit", "#else", "#endif",
+        ])
+    }
+
+    @Test func eachLineOfAConditionStaysInTheFile() {
+        let source = EvalSource(code: "1", imports: ["#if canImport(AppKit)", "import AppKit", "#endif",
+                                                    "#if canImport(UIKit)", "import UIKit", "#endif", "import UIKit"], id: "1")
+        let lines = source.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(Array(lines[1...9]) == ["import Foundation", "#if canImport(AppKit)", "import AppKit", "#endif",
+                                       "#if canImport(UIKit)", "import UIKit", "#endif", "import UIKit", ""])
+    }
+
     /// The code's own imports go above its function, and its lines keep their numbers.
     @Test func theCodeSitsInAFunctionWithTheImportsAbove() {
         let source = EvalSource(code: "import TaskUI\nmodel.items.count", imports: ["import SwiftUI", "import TaskUI"], id: "1a2b3c4d")
@@ -62,6 +95,9 @@ import Testing
         session.build.commands["/p/Packages/UI/Badge.swift"] = ["swift-frontend", "-module-name", "UI"]
         session.build.commands["/p/App/Zoo.swift"] = ["swift-frontend", "-module-name", "My_App"]
         session.build.commands["/p/App/Home.swift"] = ["swift-frontend", "-module-name", "My_App"]
+        #expect(try Evaluator.anchor(nil, session: session) == "/p/App/Home.swift")
+        // A file that the build generated sorts first here, and is not taken.
+        session.build.commands["/d/App.build/DerivedSources/GeneratedAssetSymbols.swift"] = ["swift-frontend", "-module-name", "My_App"]
         #expect(try Evaluator.anchor(nil, session: session) == "/p/App/Home.swift")
         #expect(try Evaluator.anchor("/p/Packages/UI/Badge.swift", session: session) == "/p/Packages/UI/Badge.swift")
         #expect(throws: SwapifyError.self) { try Evaluator.anchor("/p/App/Tests.swift", session: session) }

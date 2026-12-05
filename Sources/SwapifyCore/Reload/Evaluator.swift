@@ -114,7 +114,9 @@ public struct Evaluator: Sendable {
     }
 
     /// The file whose command the code compiles with: `file`, which must be a file of the
-    /// app's build, or else the first file of the app's own module.
+    /// app's build, or else the first file of the app's own module that the build did not
+    /// generate. A generated file, such as Xcode's asset symbols, lacks the imports of the
+    /// module's own files.
     static func anchor(_ file: String?, session: Session) throws -> String {
         let commands = session.build.commands
         if let file {
@@ -124,10 +126,17 @@ public struct Evaluator: Sendable {
             return file
         }
         let module = session.build.appPath.flatMap(appModule)
-        guard let first = commands.keys.filter({ commands[$0]?.moduleName == module }).min() ?? commands.keys.min() else {
+        let own = commands.keys.filter { commands[$0]?.moduleName == module }
+        guard let first = own.filter({ !isGenerated($0) }).min() ?? own.min() ?? commands.keys.min() else {
             throw SwapifyError("No file of the app is built yet. Run `\(session.runCommand)`.")
         }
         return first
+    }
+
+    /// Xcode writes the sources it generates, such as `GeneratedAssetSymbols.swift`, to a
+    /// target's `DerivedSources` folder.
+    static func isGenerated(_ file: String) -> Bool {
+        file.contains("/DerivedSources/")
     }
 
     /// The Swift module of the app at `path`, named after its executable.
@@ -158,21 +167,45 @@ struct EvalSource {
     /// The C name of the entry for `id`.
     static func entry(_ id: String) -> String { "swapify_eval_\(id)" }
 
-    /// The `import` lines of a Swift file, as they are.
+    /// The `import` lines of a Swift file, as they are, inside the conditions that enclose
+    /// them: `#if canImport(AppKit)` and `import AppKit` and `#endif`. A condition that
+    /// encloses no import is left out.
     static func imports(of text: String) -> [String] {
-        text.split(separator: "\n").map(String.init).filter(isImport)
+        var groups: [[String]] = [[]]  // the open conditions, outermost first, with their lines so far
+        for line in text.split(separator: "\n").map(String.init) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if opensCondition(trimmed) {
+                groups.append([line])
+            } else if continuesCondition(trimmed), groups.count > 1 {
+                groups[groups.count - 1].append(line)
+            } else if closesCondition(trimmed), groups.count > 1 {
+                let group = groups.removeLast() + [line]
+                if group.contains(where: isImport) { groups[groups.count - 1] += group }
+            } else if isImport(line) {
+                groups[groups.count - 1].append(line)
+            }
+        }
+        return groups[0]
     }
+
+    static func opensCondition(_ line: String) -> Bool { line.hasPrefix("#if ") || line.hasPrefix("#if(") }
+    static func continuesCondition(_ line: String) -> Bool { line.hasPrefix("#elseif") || line == "#else" || line.hasPrefix("#else ") }
+    static func closesCondition(_ line: String) -> Bool { line.hasPrefix("#endif") }
 
     static func isImport(_ line: String) -> Bool {
         line.trimmingCharacters(in: .whitespaces).firstMatch(of: #/^(@\w+(\([^)]*\))?\s+)*import\s+\S/#) != nil
     }
 
     private var head: [String] {
-        var seen = Set<String>()
         let lines = ["import Foundation"] + imports + code.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).filter(Self.isImport)
+        // An import that a condition encloses stays where it is, and so does each line of the condition.
+        var seen = Set<String>(), depth = 0
+        let kept = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { line in
+            if Self.opensCondition(line) { depth += 1 } else if Self.closesCondition(line) { depth -= 1 }
+            return depth > 0 || Self.closesCondition(line) || seen.insert(line).inserted
+        }
         return ["// swapify eval: code that runs once in the app. It is not a file of the project."]
-            + lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { seen.insert($0).inserted }
-            + ["", "@MainActor private func swapifyEval_\(id)() throws -> Any {"]
+            + kept + ["", "@MainActor private func swapifyEval_\(id)() throws -> Any {"]
     }
 
     /// The line of the file where the code starts, from 1.
