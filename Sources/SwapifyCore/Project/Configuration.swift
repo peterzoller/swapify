@@ -7,11 +7,21 @@ public struct Configuration: Codable, Equatable, Sendable {
     /// An `.xcodeproj` or `.xcworkspace`, relative to the workspace root.
     public var project: String
     public var scheme: String
+    /// The build configuration, `Debug` when absent: a configuration that builds without
+    /// optimization, such as a project's `Debug-Staging`.
+    public var configuration: String?
+    /// More `NAME=value` settings for `xcodebuild`, such as `ENTITLEMENTS_ALLOWED=YES`. They
+    /// come after swapify's, so one with the name of a setting of swapify's replaces it.
+    public var buildSettings: [String]?
 
-    public init(project: String, scheme: String) {
+    public init(project: String, scheme: String, configuration: String? = nil, buildSettings: [String]? = nil) {
         self.project = project
         self.scheme = scheme
+        self.configuration = configuration
+        self.buildSettings = buildSettings
     }
+
+    public var buildConfiguration: String { configuration ?? "Debug" }
 
     public static func load(from root: URL) throws -> Configuration {
         let file = root.appendingPathComponent(fileName)

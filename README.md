@@ -37,6 +37,17 @@ For a macOS app, `swapify run --mac` builds it and opens it on this Mac.
 
 Your Xcode project does not change. `swapify run` passes the settings it needs on the `xcodebuild` command line and keeps its own DerivedData in `.swapify/`.
 
+`swapify.json` names the project and the scheme. Two more keys are optional: `configuration`, the build configuration, `Debug` when absent, for a project whose debug configuration has another name; and `buildSettings`, more settings for `xcodebuild`, after swapify's own:
+
+```json
+{
+  "project": "MyApp.xcworkspace",
+  "scheme": "MyApp",
+  "configuration": "Debug-Staging",
+  "buildSettings": ["ENTITLEMENTS_ALLOWED=YES"]
+}
+```
+
 Then work with your agent as usual. After each edit of a Swift file, the Claude Code hook reloads it and shows one line under the edit:
 
 ```text

@@ -39,7 +39,7 @@ extension Swapify {
                 Terminal.progress(phone.map { "Installing and launching on \($0.name)…" } ?? "Launching…")
                 launch = try control.launch(on: target)
             } else {
-                Terminal.progress("Building \(configuration.scheme) (Debug, reloadable\(phone.map { ", for \($0.name)" } ?? "")), then launching…")
+                Terminal.progress("Building \(configuration.scheme) (\(configuration.buildConfiguration), reloadable\(phone.map { ", for \($0.name)" } ?? "")), then launching…")
                 (build, launch) = try control.run(on: target)
             }
             if output.json {

@@ -65,6 +65,20 @@ import Testing
                 == root.lastPathComponent)
     }
 
+    /// A `swapify.json` without the build configuration and settings builds Debug with
+    /// swapify's settings only, and `init` writes neither key.
+    @Test func theConfigurationAndBuildSettingsAreOptional() throws {
+        let plain = try JSONDecoder().decode(Configuration.self, from: Data(#"{"project":"App.xcodeproj","scheme":"App"}"#.utf8))
+        #expect(plain.configuration == nil && plain.buildSettings == nil && plain.buildConfiguration == "Debug")
+        _ = try setup.writeConfiguration(plain)
+        let text = try String(contentsOf: root.appendingPathComponent(Configuration.fileName), encoding: .utf8)
+        #expect(!text.contains("configuration") && !text.contains("buildSettings"))
+
+        let named = try JSONDecoder().decode(Configuration.self, from: Data(
+            #"{"project":"App.xcodeproj","scheme":"App","configuration":"Debug-Staging","buildSettings":["ENTITLEMENTS_ALLOWED=YES"]}"#.utf8))
+        #expect(named.buildConfiguration == "Debug-Staging" && named.buildSettings == ["ENTITLEMENTS_ALLOWED=YES"])
+    }
+
     /// swapify moved, for example from a source checkout to Homebrew: `init` again points
     /// the hook and the server at the new one.
     @Test func aSecondInitUpdatesThePathOfSwapify() throws {

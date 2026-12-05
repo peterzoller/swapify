@@ -49,8 +49,18 @@ public enum Xcode {
     /// Builds for `platform`: the simulator, macOS, or the device with the UDID `device`,
     /// with the project's own signing. Like Xcode, a device build may update provisioning
     /// profiles and register the device with the team.
-    public static func build(project: URL, scheme: String, derivedData: URL, log: URL,
+    public static func build(project: URL, scheme: String, configuration: String = "Debug", buildSettings: [String] = [],
+                             derivedData: URL, log: URL,
                              for platform: Session.Platform = .simulator, device: String? = nil) throws -> ProcessResult {
+        try Shell.run(buildArguments(project: project, scheme: scheme, configuration: configuration, buildSettings: buildSettings,
+                                     derivedData: derivedData, for: platform, device: device),
+                      log: log)
+    }
+
+    /// The `xcodebuild` command of `build`. The project's `buildSettings` come after
+    /// swapify's: one with the name of a setting of swapify's replaces it.
+    static func buildArguments(project: URL, scheme: String, configuration: String, buildSettings: [String],
+                               derivedData: URL, for platform: Session.Platform, device: String?) -> [String] {
         let flag = project.pathExtension == "xcworkspace" ? "-workspace" : "-project"
         let destination: [String]
         switch platform {
@@ -60,10 +70,8 @@ public enum Xcode {
             destination = ["-destination", "id=\(device ?? "")", "-allowProvisioningUpdates",
                            "-allowProvisioningDeviceRegistration"] + deviceReloadSettings
         }
-        return try Shell.run(
-            ["xcodebuild", flag, project.path, "-scheme", scheme, "-configuration", "Debug",
-             "-derivedDataPath", derivedData.path] + destination + ["build"],
-            log: log)
+        return ["xcodebuild", flag, project.path, "-scheme", scheme, "-configuration", configuration,
+                "-derivedDataPath", derivedData.path] + destination + buildSettings + ["build"]
     }
 
     /// A clear message for the build failures that device builds add.
@@ -101,10 +109,11 @@ public enum Xcode {
     /// The app the build made, in the simulator products directory, or the device or macOS
     /// one: the most recently built one that is no test runner and that no other app there
     /// embeds, as an app embeds its helper or watch app. `module` is its Swift module's name.
-    public static func builtApp(derivedData: URL, for platform: Session.Platform = .simulator) throws -> (path: URL, bundleID: String, module: String) {
-        let products = derivedData.appendingPathComponent(platform == .mac ? "Build/Products/Debug"
-                                                          : platform == .device ? "Build/Products/Debug-iphoneos"
-                                                          : "Build/Products/Debug-iphonesimulator")
+    public static func builtApp(derivedData: URL, configuration: String = "Debug",
+                                for platform: Session.Platform = .simulator) throws -> (path: URL, bundleID: String, module: String) {
+        let products = derivedData.appendingPathComponent(platform == .mac ? "Build/Products/\(configuration)"
+                                                          : platform == .device ? "Build/Products/\(configuration)-iphoneos"
+                                                          : "Build/Products/\(configuration)-iphonesimulator")
         let all = ((try? FileManager.default.contentsOfDirectory(
             at: products, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.pathExtension == "app" && !$0.lastPathComponent.hasSuffix("-Runner.app") }

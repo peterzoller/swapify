@@ -58,6 +58,37 @@ import Testing
     }
 }
 
+@Suite struct BuildCommandTests {
+    @Test func buildsDebugUnlessTheProjectNamesAConfiguration() {
+        let project = URL(fileURLWithPath: "/p/App.xcworkspace"), derived = URL(fileURLWithPath: "/p/.swapify/DerivedData")
+        let plain = Xcode.buildArguments(project: project, scheme: "App", configuration: "Debug", buildSettings: [],
+                                         derivedData: derived, for: .simulator, device: nil)
+        #expect(Array(plain.prefix(8)) == ["xcodebuild", "-workspace", "/p/App.xcworkspace", "-scheme", "App",
+                                          "-configuration", "Debug", "-derivedDataPath"])
+        #expect(plain.last == "build")
+
+        let named = Xcode.buildArguments(project: project, scheme: "App", configuration: "Debug-Staging",
+                                         buildSettings: ["ENTITLEMENTS_ALLOWED=YES", "OTHER_SWIFT_FLAGS=-DSTAGING"],
+                                         derivedData: derived, for: .simulator, device: nil)
+        #expect(named[named.firstIndex(of: "-configuration")! + 1] == "Debug-Staging")
+        // After swapify's own settings, so that the last OTHER_SWIFT_FLAGS is the project's.
+        let own = named.firstIndex(of: "OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -enable-implicit-dynamic")!
+        #expect(named.firstIndex(of: "OTHER_SWIFT_FLAGS=-DSTAGING")! > own)
+        #expect(Array(named.suffix(3)) == ["ENTITLEMENTS_ALLOWED=YES", "OTHER_SWIFT_FLAGS=-DSTAGING", "build"])
+    }
+
+    @Test func findsTheAppInTheProductsOfItsConfiguration() throws {
+        let derived = FileManager.default.temporaryDirectory.appendingPathComponent("swapify-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: derived) }
+        let app = derived.appendingPathComponent("Build/Products/Debug-Staging-iphonesimulator/App.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "dev.app", "CFBundleExecutable": "App"], format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Info.plist"))
+        #expect(try Xcode.builtApp(derivedData: derived, configuration: "Debug-Staging").bundleID == "dev.app")
+        #expect(throws: SwapifyError.self) { try Xcode.builtApp(derivedData: derived) }
+    }
+}
+
 @Suite struct MacBuildTests {
     /// A sandboxed app cannot listen for the CLI, and the hardened runtime makes dyld
     /// ignore DYLD_INSERT_LIBRARIES (docs/research/spikes/07-macos).

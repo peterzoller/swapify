@@ -52,6 +52,8 @@ public struct Launcher: Sendable {
         if case .device(let phone) = target { device = phone.udid }
         let project = workspace.root.appendingPathComponent(configuration.project)
         let result = try Xcode.build(project: project, scheme: configuration.scheme,
+                                     configuration: configuration.buildConfiguration,
+                                     buildSettings: configuration.buildSettings ?? [],
                                      derivedData: workspace.derivedData, log: workspace.buildLog, for: platform, device: device)
         let log = (try? String(contentsOf: workspace.buildLog, encoding: .utf8)) ?? ""
         guard result.succeeded else {
@@ -62,7 +64,8 @@ public struct Launcher: Sendable {
         }
 
         // Commands are printed only for files that compiled in this build.
-        let app = try Xcode.builtApp(derivedData: workspace.derivedData, for: platform)
+        let app = try Xcode.builtApp(derivedData: workspace.derivedData, configuration: configuration.buildConfiguration,
+                                     for: platform)
         if let last = session.build.platform, last != platform { try workspace.remember(session.build.commands, for: last) }
         let notInTarget = session.recordBuild(Xcode.frontendCommands(inBuildLog: log, for: platform, preferring: app.module),
                                               for: platform, remembered: workspace.rememberedCommands(for: platform))
