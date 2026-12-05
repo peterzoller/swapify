@@ -34,6 +34,31 @@ public struct Session: Codable, Sendable {
         public var changed: [String] = []
 
         public init() {}
+
+        /// `commands` are not in `session.json`: `Workspace` keeps them in `commands.json`.
+        /// A session of swapify 0.5.0 has them, and they still load.
+        private enum CodingKeys: String, CodingKey {
+            case platform, appPath, bundleID, commands, borrowed, changed
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            platform = try container.decodeIfPresent(Platform.self, forKey: .platform)
+            appPath = try container.decodeIfPresent(String.self, forKey: .appPath)
+            bundleID = try container.decodeIfPresent(String.self, forKey: .bundleID)
+            commands = try container.decodeIfPresent([String: CompileCommand].self, forKey: .commands) ?? [:]
+            borrowed = try container.decodeIfPresent([String: String].self, forKey: .borrowed) ?? [:]
+            changed = try container.decodeIfPresent([String].self, forKey: .changed) ?? []
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encodeIfPresent(platform, forKey: .platform)
+            try container.encodeIfPresent(appPath, forKey: .appPath)
+            try container.encodeIfPresent(bundleID, forKey: .bundleID)
+            try container.encode(borrowed, forKey: .borrowed)
+            try container.encode(changed, forKey: .changed)
+        }
     }
 
     /// The app that swapify launched last. Each launch makes a new one, so nothing of an

@@ -103,26 +103,34 @@ public struct Workspace: Sendable {
     /// another platform's. A build prints commands only for the files it compiles, so a
     /// build for a platform that was built before needs the ones it printed then.
     func rememberedCommands(for platform: Session.Platform) -> [String: CompileCommand] {
-        guard let data = try? Data(contentsOf: commandsFile(platform)) else { return [:] }
-        return (try? JSONDecoder().decode([String: CompileCommand].self, from: data)) ?? [:]
+        CommandStore.read(commandsFile(platform))
     }
 
     func remember(_ commands: [String: CompileCommand], for platform: Session.Platform) throws {
-        try JSONEncoder().encode(commands).write(to: commandsFile(platform), options: .atomic)
+        try CommandStore.write(commands, to: commandsFile(platform))
     }
 
     private func commandsFile(_ platform: Session.Platform) -> URL {
         stateDirectory.appendingPathComponent("commands-\(platform.rawValue).json")
     }
 
+    /// The compile commands of the session's build, apart from the session: they change
+    /// only with a build, and the session changes at every reload.
+    public var commandsFile: URL { stateDirectory.appendingPathComponent("commands.json") }
+
     public func loadSession() -> Session {
-        guard let data = try? Data(contentsOf: sessionFile) else { return Session() }
-        return (try? JSONDecoder().decode(Session.self, from: data)) ?? Session()
+        guard let data = try? Data(contentsOf: sessionFile),
+              var session = try? JSONDecoder().decode(Session.self, from: data) else { return Session() }
+        // A session of swapify 0.5.0 has its commands in it.
+        if session.build.commands.isEmpty { session.build.commands = CommandStore.read(commandsFile) }
+        return session
     }
 
     /// Writes the session readable by its owner only (mode 0600): it holds the agent's token.
+    /// The commands go to their own file, which is written only when they changed.
     public func save(_ session: Session) throws {
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        try CommandStore.write(session.build.commands, to: commandsFile)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let temporary = sessionFile.path + ".\(getpid())"

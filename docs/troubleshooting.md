@@ -12,7 +12,7 @@ The file was not part of the last build. It is new, or it belongs to a target th
 
 ## "No compile commands were captured"
 
-The build was up to date and `.swapify/session.json` had no commands from an earlier build. Delete `.swapify/DerivedData` and run `swapify run`.
+The build was up to date and `.swapify/commands.json` had no commands from an earlier build. Delete `.swapify/DerivedData` and run `swapify run`.
 
 ## "The layout of X changed"
 

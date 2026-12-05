@@ -11,7 +11,7 @@ import Testing
         "-frontend-parseable-output", "-index-store-path", "/index", "-o", "/o/B.o", "-o", "/o/C.o",
     ]
 
-    /// `.swapify/session.json` and `commands-<platform>.json` hold each command as an array.
+    /// `.swapify/commands.json` and `commands-<platform>.json` hold each command as an array.
     @Test func isStoredAsTheArrayOfItsArguments() throws {
         let stored = try JSONEncoder().encode(["/p/B.swift": CompileCommand(["swift-frontend", "-c"])])
         #expect(String(decoding: stored, as: UTF8.self) == #"{"\/p\/B.swift":["swift-frontend","-c"]}"#)
