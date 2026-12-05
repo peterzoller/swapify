@@ -26,6 +26,9 @@ public struct LaunchReport: Codable, Sendable {
     /// The first reload of a process pays a one-time dlopen cost. Launch pays
     /// it by reloading one unchanged file, which also checks the pipeline.
     public var warmup: ReloadReport?
+    /// A launch without a build starts the code of the last build. The files reloaded
+    /// since then are reloaded again in its warm-up, so that the app runs what they say.
+    public var reapplied: [String] = []
 }
 
 /// Builds the app with reload settings, and launches it with the agent.
@@ -141,7 +144,8 @@ public struct Launcher: Sendable {
             case .mac:
                 report = LaunchReport(udid: "macOS", bundleID: bundleID, port: port, console: console.path)
             }
-            report.warmup = try warmUp(session)
+            report.reapplied = session.build.changed.filter { FileManager.default.fileExists(atPath: $0) }
+            report.warmup = try warmUp(session, reloading: report.reapplied)
             return report
         }
     }
@@ -157,10 +161,13 @@ public struct Launcher: Sendable {
         }
     }
 
-    /// The first reload of a process pays a one-time dlopen cost. This reloads one
-    /// unchanged file to pay it, which also checks the whole pipeline: the smallest file
-    /// that has a copy from the build, so that the layout guard runs too.
-    private func warmUp(_ session: Session) throws -> ReloadReport? {
+    /// The first reload of a process pays a one-time dlopen cost. This reloads `changed`,
+    /// the files reloaded since the build, which the new process does not run yet. With
+    /// none, it reloads one unchanged file to pay the cost, which also checks the whole
+    /// pipeline: the smallest file that has a copy from the build, so that the layout
+    /// guard runs too.
+    private func warmUp(_ session: Session, reloading changed: [String]) throws -> ReloadReport? {
+        if !changed.isEmpty { return try Reloader(workspace: workspace).reload(files: changed, snapshot: false, markChanged: false) }
         let built = BuiltFiles(workspace: workspace)
         let size = { (file: String) in ((try? FileManager.default.attributesOfItem(atPath: file))?[.size] as? NSNumber)?.intValue }
         let files = session.build.commands.keys.compactMap { file in size(file).map { (file, $0) } }

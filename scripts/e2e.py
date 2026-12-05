@@ -260,6 +260,14 @@ try:
     check("app type's stored properties still need a rebuild", result["status"] == "needsRebuild", result)
     edit(list_view, "    let model: TaskModel\n    let extra = 1\n", "    let model: TaskModel\n")
 
+    # A launch without a build starts the build's code. The files reloaded since the build,
+    # the new file among them, load again, so the app shows what the files say.
+    run = cli("run", "--no-build", *sys.argv[1:])
+    shown = labels()
+    check("a launch without a build runs the reloaded code",
+          run.get("launch", {}).get("warmup", {}).get("status") == "live" and banner in run.get("launch", {}).get("reapplied", [])
+          and "Watched" in shown and "New banner" in shown, {"run": run, "ui": shown})
+
     # Code that runs in the app: the model, which only SwiftUI state holds, is found and changed.
     result = cli("eval", "instances(of: TaskModel.self).count")
     check("eval finds the live model", result.get("status") == "ran" and result.get("value") == "- 1", result)

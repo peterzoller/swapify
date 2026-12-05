@@ -56,9 +56,17 @@ extension Swapify {
             print("\(Terminal.green("✓ running")) \(Terminal.bold(launch.bundleID))"
                   + Terminal.dim("  \(place) · agent port \(launch.port)"))
             if let warmup = launch.warmup {
-                print(warmup.status == .live
-                      ? Terminal.dim("  warm-up reload passed in \(warmup.timings.total) ms")
-                      : "  " + Terminal.yellow("warm-up: ") + warmup.summary)
+                if launch.reapplied.isEmpty {
+                    print(warmup.status == .live
+                          ? Terminal.dim("  warm-up reload passed in \(warmup.timings.total) ms")
+                          : "  " + Terminal.yellow("warm-up: ") + warmup.summary)
+                } else {
+                    let files = launch.reapplied.count == 1 ? "1 file" : "\(launch.reapplied.count) files"
+                    print(warmup.status == .live
+                          ? Terminal.dim("  reloaded the \(files) changed since the build in \(warmup.timings.total) ms")
+                          : "  " + Terminal.yellow("The \(files) changed since the build did not reload, so the app runs the build's code: ")
+                            + warmup.summary)
+                }
             }
             print(Terminal.dim("  console log: \(launch.console)"))
         }
