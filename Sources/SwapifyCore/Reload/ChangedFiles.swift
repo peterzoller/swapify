@@ -43,7 +43,8 @@ extension Session {
             guard let source = nearestCompiledFile(to: file, root: root) else {
                 return "\((file as NSString).lastPathComponent) is not part of the running app's build, "
                     + "and no folder above it has a file that is. If it is an app file, add it to the target "
-                    + "and run `\(runCommand)`."
+                    + "and run `\(runCommand)`. If the app links its module prebuilt, such as a binary from a build "
+                    + "cache, build that module from source and run `\(runCommand)`."
             }
             build.borrowed[file] = source
         }

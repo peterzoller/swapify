@@ -64,6 +64,7 @@ private struct Project {
         var session = project.session(compiled: [project.file("App/A.swift")])
         let problem = session.recordReload(of: [project.file("Tools/Script.swift")], root: project.root)
         #expect(problem?.hasPrefix("Script.swift is not part of the running app's build") == true)
+        #expect(problem?.contains("If the app links its module prebuilt, such as a binary from a build cache, build that module from source") == true)
         #expect(session.build.borrowed.isEmpty)
     }
 }
